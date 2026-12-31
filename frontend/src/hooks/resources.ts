@@ -8,7 +8,6 @@ import type {
   CatalogIngredient,
   Recipe,
   RecipeInput,
-  ShoppingList,
 } from '../lib/contracts'
 import { useAuth } from '../lib/auth'
 
@@ -58,14 +57,6 @@ export function useRecipes() {
   return useQuery({
     queryKey: recipeKeys.user(session?.user.id ?? ''),
     queryFn: () => api.get<Recipe[]>('/recipes').then((r) => r.data),
-    enabled: !!session,
-  })
-}
-export function useShoppingLists() {
-  const { session } = useAuth()
-  return useQuery({
-    queryKey: shoppingListKeys.user(session?.user.id ?? ''),
-    queryFn: () => api.get<ShoppingList[]>('/shopping-lists').then((r) => r.data),
     enabled: !!session,
   })
 }

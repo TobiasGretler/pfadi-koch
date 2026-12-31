@@ -39,6 +39,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/camps/{camp_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Camp */
+        get: operations["get_camp_api_v1_camps__camp_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Camp */
+        delete: operations["delete_camp_api_v1_camps__camp_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Camp */
+        patch: operations["update_camp_api_v1_camps__camp_id__patch"];
+        trace?: never;
+    };
     "/api/v1/camps/{camp_id}/menu": {
         parameters: {
             query?: never;
@@ -49,11 +68,30 @@ export interface paths {
         /** Get Camp Menu */
         get: operations["get_camp_menu_api_v1_camps__camp_id__menu_get"];
         put?: never;
-        post?: never;
+        /** Create Menu Plan */
+        post: operations["create_menu_plan_api_v1_camps__camp_id__menu_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/camps/{camp_id}/menu/entries/{day}/{meal_type}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Menu Entry */
+        delete: operations["remove_menu_entry_api_v1_camps__camp_id__menu_entries__day___meal_type__delete"];
+        options?: never;
+        head?: never;
+        /** Assign Menu Entry */
+        patch: operations["assign_menu_entry_api_v1_camps__camp_id__menu_entries__day___meal_type__patch"];
         trace?: never;
     };
     "/api/v1/recipes": {
@@ -74,6 +112,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/recipes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Recipe */
+        get: operations["get_recipe_api_v1_recipes__id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Recipe */
+        delete: operations["delete_recipe_api_v1_recipes__id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Recipe */
+        patch: operations["update_recipe_api_v1_recipes__id__patch"];
+        trace?: never;
+    };
     "/api/v1/shopping-lists": {
         parameters: {
             query?: never;
@@ -89,6 +146,57 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shopping-lists/camps/{camp_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Shopping List */
+        get: operations["preview_shopping_list_api_v1_shopping_lists_camps__camp_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shopping-lists/camps/{camp_id}/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Shopping List */
+        post: operations["generate_shopping_list_api_v1_shopping_lists_camps__camp_id__generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shopping-lists/{list_id}/items/{ingredient_id}/{unit}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Shopping Item */
+        patch: operations["update_shopping_item_api_v1_shopping_lists__list_id__items__ingredient_id___unit__patch"];
         trace?: never;
     };
     "/health": {
@@ -131,6 +239,20 @@ export interface components {
             /** Headcount */
             headcount: number;
         };
+        /** CampDatesConflictDetail */
+        CampDatesConflictDetail: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "camp_dates_conflict";
+            /** Message */
+            message: string;
+        };
+        /** CampDatesConflictResponse */
+        CampDatesConflictResponse: {
+            detail: components["schemas"]["CampDatesConflictDetail"];
+        };
         /** CampMenuResponse */
         CampMenuResponse: {
             camp: components["schemas"]["CampResponse"];
@@ -156,6 +278,25 @@ export interface components {
             headcount: number;
             /** Id */
             id: number;
+        };
+        /** CampUpdate */
+        CampUpdate: {
+            /** Name */
+            name?: string;
+            /** Location */
+            location?: string | null;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date?: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date?: string;
+            /** Headcount */
+            headcount?: number;
         };
         /** CatalogIngredientResponse */
         CatalogIngredientResponse: {
@@ -238,6 +379,13 @@ export interface components {
             /** Headcount */
             headcount: number;
         };
+        /** MenuEntryUpdate */
+        MenuEntryUpdate: {
+            /** Recipe Id */
+            recipe_id: number;
+            /** Headcount */
+            headcount: number;
+        };
         /** MenuPlanResponse */
         MenuPlanResponse: {
             /** Id */
@@ -308,6 +456,28 @@ export interface components {
             /** Ingredients */
             ingredients: components["schemas"]["IngredientResponse"][];
         };
+        /** RecipeUpdate */
+        RecipeUpdate: {
+            /** Title */
+            title?: string;
+            /** Description */
+            description?: string | null;
+            /** Instructions */
+            instructions?: string | null;
+            /** Base Servings */
+            base_servings?: number;
+            /**
+             * Meal Type
+             * @enum {string}
+             */
+            meal_type?: "breakfast" | "snack_am" | "lunch" | "snack_pm" | "dinner";
+            /** Allergens */
+            allergens?: ("gluten" | "lactose" | "nuts" | "egg")[];
+            /** Dietary Labels */
+            dietary_labels?: ("vegan" | "vegetarian")[];
+            /** Ingredients */
+            ingredients?: (components["schemas"]["IngredientCreate"] | components["schemas"]["IngredientReuse"])[];
+        };
         /** ShoppingItemResponse */
         ShoppingItemResponse: {
             /** Ingredient Id */
@@ -322,6 +492,32 @@ export interface components {
             unit: string;
             /** Amount Override */
             amount_override: null | string;
+        };
+        /** ShoppingItemUpdate */
+        ShoppingItemUpdate: {
+            /** Amount Override */
+            amount_override: number | string | null;
+        };
+        /** ShoppingListGenerate */
+        ShoppingListGenerate: {
+            /** Revision */
+            revision?: string | null;
+            /**
+             * Confirm Removals
+             * @default false
+             */
+            confirm_removals: boolean;
+        };
+        /** ShoppingListPreviewResponse */
+        ShoppingListPreviewResponse: {
+            /** Camp Id */
+            camp_id: number;
+            /** Revision */
+            revision: string;
+            /** Items */
+            items: components["schemas"]["ShoppingItemResponse"][];
+            /** Removed Overrides */
+            removed_overrides: components["schemas"]["ShoppingItemResponse"][];
         };
         /** ShoppingListResponse */
         ShoppingListResponse: {
@@ -460,6 +656,110 @@ export interface operations {
             };
         };
     };
+    get_camp_api_v1_camps__camp_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                camp_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_camp_api_v1_camps__camp_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                camp_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_camp_api_v1_camps__camp_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                camp_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CampUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampDatesConflictResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_camp_menu_api_v1_camps__camp_id__menu_get: {
         parameters: {
             query?: never;
@@ -491,9 +791,115 @@ export interface operations {
             };
         };
     };
-    list_recipes_api_v1_recipes_get: {
+    create_menu_plan_api_v1_camps__camp_id__menu_post: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                camp_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampMenuResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_menu_entry_api_v1_camps__camp_id__menu_entries__day___meal_type__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                camp_id: number;
+                /** @description Lagertag, beginnend bei 1 */
+                day: number;
+                meal_type: "breakfast" | "snack_am" | "lunch" | "snack_pm" | "dinner";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampMenuResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_menu_entry_api_v1_camps__camp_id__menu_entries__day___meal_type__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                camp_id: number;
+                /** @description Lagertag, beginnend bei 1 */
+                day: number;
+                meal_type: "breakfast" | "snack_am" | "lunch" | "snack_pm" | "dinner";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MenuEntryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CampMenuResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_recipes_api_v1_recipes_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                meal_type?: ("breakfast" | "snack_am" | "lunch" | "snack_pm" | "dinner") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -507,6 +913,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecipeResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -544,6 +959,101 @@ export interface operations {
             };
         };
     };
+    get_recipe_api_v1_recipes__id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_recipe_api_v1_recipes__id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_recipe_api_v1_recipes__id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecipeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecipeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_shopping_lists_api_v1_shopping_lists_get: {
         parameters: {
             query?: never;
@@ -560,6 +1070,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShoppingListResponse"][];
+                };
+            };
+        };
+    };
+    preview_shopping_list_api_v1_shopping_lists_camps__camp_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                camp_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShoppingListPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_shopping_list_api_v1_shopping_lists_camps__camp_id__generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                camp_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ShoppingListGenerate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShoppingListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_shopping_item_api_v1_shopping_lists__list_id__items__ingredient_id___unit__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: number;
+                ingredient_id: number;
+                unit: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShoppingItemUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShoppingItemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

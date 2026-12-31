@@ -1,7 +1,15 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from app.schemas.camp import CampResponse
+from app.schemas.common import PositiveInt32
 from app.schemas.recipe import MealType
+
+
+class MenuEntryUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recipe_id: PositiveInt32
+    headcount: PositiveInt32
 
 
 class MenuEntryResponse(BaseModel):

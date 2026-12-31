@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { NavLink, Link, Outlet, useMatch } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useToast } from '../lib/toast'
@@ -74,7 +75,9 @@ export function Layout() {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 [overflow-wrap:anywhere] sm:px-10 sm:py-12">
-          <Outlet />
+          <Suspense fallback={<p role="status">Seite wird geladen …</p>}>
+            <Outlet />
+          </Suspense>
         </main>
         <Footer />
       </div>

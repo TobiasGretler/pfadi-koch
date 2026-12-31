@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { lazy, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   MutationCache,
   QueryCache,
@@ -16,12 +16,26 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { Layout, Footer } from './components/Layout'
 import { supabase } from './lib/supabase'
 import { AuthPage } from './pages/AuthPage'
-import { Dashboard, CampsPage, RecipesPage } from './pages/Dashboard'
-import { CampForm } from './pages/CampForm'
-import { RecipeForm } from './pages/RecipeForm'
+import { Dashboard } from './pages/Dashboard'
+import { CampsPage } from './pages/CampsPage'
+import { RecipesPage } from './pages/RecipesPage'
 import { LegalPage, NotFound } from './pages/PublicPages'
-import { MenuPage, MenuIndexPage } from './pages/MenuPage'
-import { ShoppingListsPage } from './pages/ShoppingListsPage'
+
+const CampForm = lazy(() => import('./pages/CampForm').then((m) => ({ default: m.CampForm })))
+const CampEditPage = lazy(() =>
+  import('./pages/CampForm').then((m) => ({ default: m.CampEditPage })),
+)
+const RecipeForm = lazy(() => import('./pages/RecipeForm').then((m) => ({ default: m.RecipeForm })))
+const RecipeEditPage = lazy(() =>
+  import('./pages/RecipeForm').then((m) => ({ default: m.RecipeEditPage })),
+)
+const MenuPage = lazy(() => import('./pages/MenuPage').then((m) => ({ default: m.MenuPage })))
+const MenuIndexPage = lazy(() =>
+  import('./pages/MenuPage').then((m) => ({ default: m.MenuIndexPage })),
+)
+const ShoppingListsPage = lazy(() =>
+  import('./pages/ShoppingListsPage').then((m) => ({ default: m.ShoppingListsPage })),
+)
 
 function canRetry(error: unknown) {
   return (
@@ -196,10 +210,12 @@ export function App() {
                     <Route index element={<Dashboard />} />
                     <Route path="/camps" element={<CampsPage />} />
                     <Route path="/camps/new" element={<CampForm />} />
+                    <Route path="/camps/:id/edit" element={<CampEditPage />} />
                     <Route path="/menus" element={<MenuIndexPage />} />
                     <Route path="/camps/:id/menu" element={<MenuPage />} />
                     <Route path="/recipes" element={<RecipesPage />} />
                     <Route path="/recipes/new" element={<RecipeForm />} />
+                    <Route path="/recipes/:id/edit" element={<RecipeEditPage />} />
                     <Route path="/shopping-lists" element={<ShoppingListsPage />} />
                   </Route>
                 </Route>
