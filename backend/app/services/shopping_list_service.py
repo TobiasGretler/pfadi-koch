@@ -102,6 +102,24 @@ async def _snapshot(db: AsyncSession, camp_id: int, user_id: UUID) -> _Snapshot:
     if plan is None:
         raise HTTPException(status_code=404, detail="Bitte erstelle zuerst einen Menüplan.")
 
+    duration = (camp.end_date - camp.start_date).days + 1
+    invalid_entries = (
+        await db.scalars(
+            select(MenuEntry.id)
+            .where(MenuEntry.menu_plan_id == plan.id, ~MenuEntry.day.between(1, duration))
+            .order_by(MenuEntry.id)
+        )
+    ).all()
+    if invalid_entries:
+        ids = ", ".join(map(str, invalid_entries))
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Menüeinträge ausserhalb des Lagerzeitraums: {len(invalid_entries)} (IDs: {ids}). "
+                "Korrigiere zuerst die Lagerdaten oder die betroffenen Menüeinträge."
+            ),
+        )
+
     # Include the raw inputs (not just the sums), persisted overrides and state in the ETag.
     digest = sha256()
 
@@ -186,7 +204,14 @@ async def _snapshot(db: AsyncSession, camp_id: int, user_id: UUID) -> _Snapshot:
             key = item.ingredient_id, item.unit
             saved[key] = item
             include(
-                item.id, *key, item.amount, item.amount_override, item.created_at, name, category
+                item.id,
+                *key,
+                item.amount,
+                item.amount_override,
+                item.override_revision,
+                item.created_at,
+                name,
+                category,
             )
             if item.amount_override is not None and key not in totals:
                 removed_overrides.append(_item_response(item, name, category))
@@ -301,7 +326,9 @@ async def update_override(
     if match is None:
         raise HTTPException(status_code=404, detail="Position nicht gefunden.")
     item, name, category = match
-    item.amount_override = amount_override
+    if item.amount_override != amount_override:
+        item.amount_override = amount_override
+        item.override_revision += 1
     response = _item_response(item, name, category)
     await db.commit()
     return response

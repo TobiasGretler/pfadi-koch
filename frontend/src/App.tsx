@@ -26,6 +26,9 @@ const CampEditPage = lazy(() =>
   import('./pages/CampForm').then((m) => ({ default: m.CampEditPage })),
 )
 const RecipeForm = lazy(() => import('./pages/RecipeForm').then((m) => ({ default: m.RecipeForm })))
+const RecipeViewPage = lazy(() =>
+  import('./pages/RecipeViewPage').then((m) => ({ default: m.RecipeViewPage })),
+)
 const RecipeEditPage = lazy(() =>
   import('./pages/RecipeForm').then((m) => ({ default: m.RecipeEditPage })),
 )
@@ -135,6 +138,7 @@ function Providers() {
           : typeof errorMessage === 'function'
             ? errorMessage(error)
             : undefined
+      if (message === false) return
       toast(
         message ?? 'Die Anfrage konnte nicht abgeschlossen werden. Bitte versuche es erneut.',
         true,
@@ -215,6 +219,7 @@ export function App() {
                     <Route path="/camps/:id/menu" element={<MenuPage />} />
                     <Route path="/recipes" element={<RecipesPage />} />
                     <Route path="/recipes/new" element={<RecipeForm />} />
+                    <Route path="/recipes/:id" element={<RecipeViewPage />} />
                     <Route path="/recipes/:id/edit" element={<RecipeEditPage />} />
                     <Route path="/shopping-lists" element={<ShoppingListsPage />} />
                   </Route>

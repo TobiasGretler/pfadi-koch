@@ -91,7 +91,7 @@ function CampFields({
       <form
         onSubmit={handleSubmit(submit)}
         noValidate
-        className="space-y-5 rounded-2xl border bg-white p-6 shadow-sm"
+        className="space-y-5 rounded-2xl border bg-white p-6"
       >
         <Field label="Lagername" error={errors.name?.message}>
           <Input {...register('name')} />
@@ -117,8 +117,7 @@ function CampFields({
         </div>
         {camp && (
           <p id="camp-date-help" className="text-sm text-stone-600">
-            Wenn du das Startdatum verschiebst, verschieben sich auch die geplanten Mahlzeiten.
-            Entferne zuerst die Zuweisungen auf den Tagen, die beim Kürzen wegfallen würden.
+            Ein neues Startdatum verschiebt auch die geplanten Mahlzeiten.
           </p>
         )}
         <Field label="Anzahl Personen" error={errors.headcount?.message}>

@@ -1,3 +1,6 @@
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict
 
 from app.schemas.camp import CampResponse
@@ -24,9 +27,19 @@ class MenuEntryResponse(BaseModel):
 class MenuPlanResponse(BaseModel):
     id: int
     name: str
+    updated_at: datetime
     entries: list[MenuEntryResponse]
 
 
 class CampMenuResponse(BaseModel):
     camp: CampResponse
     menu_plan: MenuPlanResponse | None
+
+
+class MenuRevisionConflictDetail(BaseModel):
+    code: Literal["menu_revision_conflict"]
+    message: str
+
+
+class MenuRevisionConflictResponse(BaseModel):
+    detail: MenuRevisionConflictDetail

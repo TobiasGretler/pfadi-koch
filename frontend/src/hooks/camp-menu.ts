@@ -9,7 +9,10 @@ type Schemas = components['schemas']
 type Camp = Schemas['CampResponse']
 type CampMenu = Schemas['CampMenuResponse']
 type Slot = Pick<Schemas['MenuEntryResponse'], 'day' | 'meal_type'>
-type SlotChange = Slot & { assignment: Schemas['MenuEntryUpdate'] | null }
+type SlotChange = Slot & {
+  assignment: Schemas['MenuEntryUpdate'] | null
+  expected_updated_at: Schemas['MenuPlanResponse']['updated_at']
+}
 
 const detailKey = (owner: string, camp: string) =>
   [...campKeys.user(owner), 'detail', camp] as const
@@ -87,16 +90,36 @@ export function useCreateMenu(camp: string) {
   })
 }
 
+export function isMenuRevisionConflict(error: unknown) {
+  return (
+    axios.isAxiosError<Schemas['MenuRevisionConflictResponse']>(error) &&
+    error.response?.status === 409 &&
+    error.response.data?.detail?.code === 'menu_revision_conflict'
+  )
+}
+
 export function useChangeMenuSlot(camp: string) {
   const store = useStoreCampMenu(camp)
+  const client = useQueryClient()
+  const { session } = useAuth()
+  const queryKey = campKeys.menu(session?.user.id ?? '', camp)
   return useMutation({
-    meta: { errorMessage: serverMessage },
-    mutationFn: ({ day, meal_type, assignment }: SlotChange) => {
+    meta: {
+      errorMessage: (error: unknown) =>
+        isMenuRevisionConflict(error) ? false : serverMessage(error),
+    },
+    mutationFn: ({ day, meal_type, assignment, expected_updated_at }: SlotChange) => {
       const path = `${menuPath(camp)}/entries/${day}/${meal_type}`
+      const options = { params: { expected_updated_at } }
       return (
-        assignment === null ? api.delete<CampMenu>(path) : api.patch<CampMenu>(path, assignment)
+        assignment === null
+          ? api.delete<CampMenu>(path, options)
+          : api.patch<CampMenu>(path, assignment, options)
       ).then((r) => r.data)
     },
     onSuccess: store,
+    onError: (error) => {
+      if (isMenuRevisionConflict(error)) return client.invalidateQueries({ queryKey, exact: true })
+    },
   })
 }

@@ -7,7 +7,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, ComponentProps<'textarea
       <textarea
         ref={ref}
         className={cn(
-          'mt-1 flex min-h-16 w-full rounded-lg border bg-white px-3 py-2 text-base shadow-sm placeholder:text-stone-400 focus-visible:border-forest disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
+          'mt-1 flex min-h-16 w-full rounded border border-stone-300 bg-white px-3 py-2 text-base placeholder:text-stone-500 focus-visible:border-forest disabled:cursor-not-allowed disabled:opacity-50 md:text-sm',
           className,
         )}
         {...props}

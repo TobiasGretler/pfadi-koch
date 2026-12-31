@@ -8,10 +8,17 @@ import { campKeys, recipeKeys, shoppingListKeys } from './resources'
 
 type Filters = { q: string; meal_type?: Recipe['meal_type'] }
 type RecipeUpdate = components['schemas']['RecipeUpdate']
+type RecipeUpdateConflict = components['schemas']['RecipeUpdateConflictResponse']
 const recipePath = (id: string) => `/recipes/${encodeURIComponent(id)}`
 const detailKey = (owner: string, id: string) => [...recipeKeys.user(owner), 'detail', id]
 export const recipeErrorStatus = (error: unknown) =>
   axios.isAxiosError(error) ? error.response?.status : undefined
+
+export function recipeChangedMessage(error: unknown) {
+  if (!axios.isAxiosError<RecipeUpdateConflict>(error) || error.response?.status !== 409) return
+  const detail = error.response.data?.detail
+  if (typeof detail === 'object' && detail?.code === 'recipe_changed') return detail.message
+}
 
 export function useFilteredRecipes(params: Filters) {
   const { session } = useAuth()
@@ -39,6 +46,7 @@ export function useUpdateRecipe(id: string) {
   return useMutation({
     meta: {
       errorMessage(error: unknown) {
+        if (recipeChangedMessage(error)) return false // Shown inline on the editor.
         switch (recipeErrorStatus(error)) {
           case 404:
             return 'Das Rezept oder eine Zutat ist nicht mehr verfügbar. Prüfe die Zutaten oder öffne die Rezeptübersicht erneut.'
@@ -49,12 +57,16 @@ export function useUpdateRecipe(id: string) {
         }
       },
     },
-    mutationFn: (data: RecipeUpdate) => api.patch<Recipe>(recipePath(id), data).then((r) => r.data),
+    mutationFn: ({ data, expectedUpdatedAt }: { data: RecipeUpdate; expectedUpdatedAt: string }) =>
+      api
+        .patch<Recipe>(recipePath(id), data, { params: { expected_updated_at: expectedUpdatedAt } })
+        .then((r) => r.data),
     onError: (error) => {
       const code = recipeErrorStatus(error)
-      if (code === 409 || code === 404) void client.invalidateQueries({ queryKey: ingredientsKey })
+      if (code === 404 || (code === 409 && !recipeChangedMessage(error)))
+        void client.invalidateQueries({ queryKey: ingredientsKey })
     },
-    onSuccess: (_, input) => {
+    onSuccess: (_, { data: input }) => {
       if (input.ingredients?.some((item) => 'name' in item))
         void client.invalidateQueries({ queryKey: ingredientsKey })
       return Promise.all([

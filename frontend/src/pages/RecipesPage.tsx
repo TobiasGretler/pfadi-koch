@@ -98,18 +98,27 @@ export function RecipesPage() {
       ) : recipes.isError ? (
         <p role="alert">Rezepte konnten nicht geladen werden.</p>
       ) : recipes.data.length ? (
-        <div className="grid gap-3 sm:grid-cols-2">
+        <ul className="divide-y border-y">
           {recipes.data.map((recipe) => (
-            <article className="rounded-2xl border bg-white p-6 shadow-sm" key={recipe.id}>
-              <h2 className="font-bold">{recipe.title}</h2>
-              {recipe.description && (
-                <p className="mt-2 text-sm text-stone-600">{recipe.description}</p>
-              )}
-              <p className="mt-2 text-sm text-stone-600">
-                {mealLabels[recipe.meal_type]} · {recipe.base_servings}{' '}
-                {recipe.base_servings === 1 ? 'Portion' : 'Portionen'}
-              </p>
-              <div className="mt-3 flex flex-wrap items-center gap-4">
+            <li className="gap-4 py-4 sm:flex sm:items-center sm:justify-between" key={recipe.id}>
+              <div className="min-w-0">
+                <h2 className="break-words text-lg font-bold">
+                  <Link
+                    to={`/recipes/${recipe.id}`}
+                    className="text-forest underline underline-offset-4"
+                  >
+                    {recipe.title}
+                  </Link>
+                </h2>
+                {recipe.description && (
+                  <p className="mt-1 break-words text-sm text-stone-600">{recipe.description}</p>
+                )}
+                <p className="mt-1 text-sm text-stone-600">
+                  {mealLabels[recipe.meal_type]} · {recipe.base_servings}{' '}
+                  {recipe.base_servings === 1 ? 'Portion' : 'Portionen'}
+                </p>
+              </div>
+              <div className="mt-2 flex shrink-0 flex-wrap items-center gap-2 sm:mt-0">
                 <Link
                   to={`/recipes/${recipe.id}/edit`}
                   aria-label={`${recipe.title} bearbeiten`}
@@ -127,9 +136,9 @@ export function RecipesPage() {
                   Löschen
                 </Button>
               </div>
-            </article>
+            </li>
           ))}
-        </div>
+        </ul>
       ) : (
         <p role="status">
           {query || meal

@@ -49,14 +49,19 @@ const listPath = '/shopping-lists'
 const previewPath = `${listPath}/camps/${camp.id}/preview`
 const generatePath = `${listPath}/camps/${camp.id}/generate`
 
-function open(path = listPath, getLists = (): ShoppingList[] => []) {
+function open(path = listPath, getLists = (): ShoppingList[] => [], getCamps = () => [camp]) {
   api.get.mockImplementation(async (url: string) => {
     if (url === listPath) return { data: getLists() }
-    if (url === '/camps') return { data: [camp] }
+    if (url === '/camps') return { data: getCamps() }
     if (url === `/camps/${camp.id}/menu`) return { data: { camp, menu_plan: { id: 4 } } }
     throw new Error(`Unexpected GET: ${url}`)
   })
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0 },
+      mutations: { retry: 1, retryDelay: 0 },
+    },
+  })
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
@@ -65,6 +70,16 @@ function open(path = listPath, getLists = (): ShoppingList[] => []) {
     </QueryClientProvider>,
   )
   return userEvent.setup()
+}
+
+function httpError(status: number, detail: string) {
+  return new AxiosError(detail, undefined, undefined, undefined, {
+    status,
+    statusText: detail,
+    data: { detail },
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+  })
 }
 
 it('generates the first list in one action with a preselected camp', async () => {
@@ -116,7 +131,9 @@ it('groups quantities and validates, saves and clears an override without roundi
 
   const adjust = () => within(item).findByRole('button', { name: 'Menge anpassen' })
   await user.click(await adjust())
-  expect(within(item).getByLabelText('Manuelle Menge (g)')).toHaveFocus()
+  const focused = within(item).getByLabelText('Manuelle Menge (g)')
+  expect(focused).toHaveFocus()
+  expect(focused).toHaveAccessibleDescription(/Feld leeren und speichern/)
   await user.click(within(item).getByRole('button', { name: 'Abbrechen' }))
   expect(await adjust()).toHaveFocus()
 
@@ -136,13 +153,15 @@ it('groups quantities and validates, saves and clears an override without roundi
   })
   expect(await adjust()).toHaveFocus()
   await user.click(await adjust())
-  await user.click(within(item).getByRole('button', { name: 'Manuelle Menge entfernen' }))
+  await user.clear(within(item).getByLabelText('Manuelle Menge (g)'))
+  await user.click(within(item).getByRole('button', { name: 'Menge speichern' }))
+  expect(api.patch).toHaveBeenLastCalledWith(`${listPath}/1/items/3/g`, { amount_override: null })
   expect(await within(item).findByText('2500 g')).toBeTruthy()
   expect(within(item).queryByText(/Berechnet:/)).toBeNull()
   expect(await adjust()).toHaveFocus()
 })
 
-it('retains the saved list on failed regeneration and requests a new confirmation on conflict', async () => {
+it('reloads the saved list after an uncertain outcome and asks for fresh confirmation on conflict', async () => {
   let saved = list
   const user = open(listPath, () => [saved])
   const originalGet = api.get.getMockImplementation()!
@@ -162,16 +181,11 @@ it('retains the saved list on failed regeneration and requests a new confirmatio
       : originalGet(url),
   )
   api.post
-    .mockRejectedValueOnce(new Error('Network failure'))
-    .mockRejectedValueOnce(
-      new AxiosError('Conflict', undefined, undefined, undefined, {
-        status: 409,
-        statusText: 'Conflict',
-        data: {},
-        headers: {},
-        config: { headers: new AxiosHeaders() },
-      }),
-    )
+    .mockImplementationOnce(async () => {
+      saved = { ...list, items: [{ ...list.items[0], amount: '2700' }, list.items[1]] }
+      throw new AxiosError('Response lost')
+    })
+    .mockRejectedValueOnce(httpError(409, 'Conflict'))
     .mockImplementation(async () => {
       saved = { ...list, is_stale: false, items: [previousAmount] }
       return { data: saved }
@@ -196,9 +210,15 @@ it('retains the saved list on failed regeneration and requests a new confirmatio
   await screen.findByRole('region', { name: 'Vorschau der Neugenerierung' })
   await user.click(confirm())
   await user.click(save())
-  expect(await screen.findByText(/Neugenerierung konnte nicht gespeichert werden/)).toBeTruthy()
-  expect(screen.getByText('1 Pkg')).toBeTruthy()
-  expect(confirm()).toBeChecked()
+  expect(await screen.findByText(/Speicherstatus der Neugenerierung ist unklar/)).toBeVisible()
+  expect(screen.getByText('Manuell angepasst · Berechnet: 2700 g')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Vorschau der Neugenerierung' })).toBeNull()
+  expect(api.post).toHaveBeenCalledTimes(1)
+
+  await user.click(await review())
+  await screen.findByRole('region', { name: 'Vorschau der Neugenerierung' })
+  expect(confirm()).not.toBeChecked()
+  await user.click(confirm())
   await user.click(save())
   expect(await screen.findByText(/Bitte lade eine neue Vorschau/)).toBeTruthy()
   expect(screen.queryByRole('region', { name: 'Vorschau der Neugenerierung' })).toBeNull()
@@ -216,4 +236,55 @@ it('retains the saved list on failed regeneration and requests a new confirmatio
   expect(await review()).toHaveFocus()
   expect(api.post).toHaveBeenLastCalledWith(generatePath, { revision, confirm_removals: true })
   expect(screen.queryByText('1 Pkg')).toBeNull()
+})
+
+it('discards an obsolete preview and updates the camp and list after a not-found response', async () => {
+  let gone = false
+  const user = open(
+    `${listPath}?camp=${camp.id}`,
+    () => (gone ? [] : [list]),
+    () => (gone ? [] : [camp]),
+  )
+  const originalGet = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) =>
+    url === previewPath
+      ? { data: { camp_id: camp.id, revision: 'old', items: list.items, removed_overrides: [] } }
+      : originalGet(url),
+  )
+  api.post.mockImplementation(async () => {
+    gone = true
+    throw httpError(404, 'Lager nicht gefunden.')
+  })
+
+  await user.click(await screen.findByRole('button', { name: 'Neugenerierung prüfen' }))
+  await user.click(await screen.findByRole('button', { name: 'Neugenerierung speichern' }))
+
+  expect(await screen.findByText('Dieses Lager wurde nicht gefunden.')).toBeVisible()
+  expect(await screen.findByText('Noch keine Einkaufslisten vorhanden.')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Vorschau der Neugenerierung' })).toBeNull()
+  expect(screen.queryByRole('heading', { name: camp.name })).toBeNull()
+  expect(api.post).toHaveBeenCalledTimes(1)
+})
+
+it('shows the authoritative amount without retrying an override with a lost response', async () => {
+  let saved = list
+  const user = open(listPath, () => [saved])
+  const row = (await screen.findByText('0 g')).closest('li')!
+  api.patch.mockImplementation(async () => {
+    saved = { ...list, items: [{ ...list.items[0], amount_override: '42' }, list.items[1]] }
+    throw httpError(503, 'Antwort nicht verfügbar')
+  })
+
+  await user.click(within(row).getByRole('button', { name: 'Menge anpassen' }))
+  const amount = within(row).getByLabelText('Manuelle Menge (g)')
+  await user.clear(amount)
+  await user.type(amount, '42')
+  await user.click(within(row).getByRole('button', { name: 'Menge speichern' }))
+
+  expect(await within(row).findByRole('alert')).toHaveTextContent(
+    'Speicherstatus der Menge ist unklar',
+  )
+  expect(within(row).getByText('42 g')).toBeVisible()
+  expect(within(row).queryByRole('button', { name: 'Menge speichern' })).toBeNull()
+  expect(api.patch).toHaveBeenCalledTimes(1)
 })

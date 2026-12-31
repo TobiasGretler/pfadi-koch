@@ -110,6 +110,15 @@ class RecipeUpdate(BaseModel):
         return value
 
 
+class RecipeChangedDetail(BaseModel):
+    code: Literal["recipe_changed"]
+    message: str
+
+
+class RecipeUpdateConflictResponse(BaseModel):
+    detail: RecipeChangedDetail | str
+
+
 class RecipeResponse(_RecipeBase):
     model_config = ConfigDict(from_attributes=True)
     id: int

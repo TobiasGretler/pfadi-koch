@@ -33,48 +33,64 @@ export function Layout() {
     }
   }
   return (
-    <div className="min-h-screen md:flex">
-      <aside className="grid grid-cols-[1fr_auto] items-center bg-forest text-white md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col md:items-stretch">
-        <Link to="/" className="px-6 py-5 text-xl font-bold tracking-tight">
-          ◒ Pfadi Koch
-        </Link>
-        <nav
-          aria-label="Hauptnavigation"
-          className="col-span-2 row-start-2 flex flex-wrap justify-center gap-1 px-2 pb-3 md:flex-col md:flex-nowrap md:justify-start md:overflow-y-auto md:px-3"
-        >
-          <NavLink end to="/" className={navClass}>
-            Übersicht
-          </NavLink>
-          <NavLink to="/recipes" className={navClass}>
-            Rezepte
-          </NavLink>
+    <div className="flex min-h-screen flex-col">
+      <a
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-50 focus:bg-white focus:px-4 focus:underline"
+        href="#main-content"
+      >
+        Zum Inhalt
+      </a>
+      <header className="border-t-4 border-t-forest border-b bg-white">
+        <div className="mx-auto grid max-w-6xl grid-cols-[1fr_auto] items-center gap-x-3 px-4 sm:px-8 lg:grid-cols-[auto_1fr_auto] lg:gap-x-10">
           <Link
-            to="/camps"
-            aria-current={campActive ? 'page' : undefined}
-            className={navClass({ isActive: campActive })}
+            to="/"
+            className="wordmark col-start-1 row-start-1 py-2 text-xl font-bold text-forest"
           >
-            Lager
+            Pfadi Koch
           </Link>
-          <Link
-            to="/menus"
-            aria-current={menuActive ? 'page' : undefined}
-            className={navClass({ isActive: menuActive })}
+          <nav
+            aria-label="Hauptnavigation"
+            className="col-span-2 col-start-1 row-start-2 flex flex-wrap items-center gap-x-4 lg:col-span-1 lg:col-start-2 lg:row-start-1"
           >
-            Menüplan
-          </Link>
-          <NavLink to="/shopping-lists" className={navClass}>
-            Einkaufslisten
-          </NavLink>
-        </nav>
-        <Button
-          className="m-4 bg-white/10 hover:bg-white/20 md:mt-auto"
-          onClick={() => void logout()}
-        >
-          Abmelden
-        </Button>
-      </aside>
+            <NavLink end to="/" className={navClass}>
+              Übersicht
+            </NavLink>
+            <NavLink to="/recipes" className={navClass}>
+              Rezepte
+            </NavLink>
+            <Link
+              to="/camps"
+              aria-current={campActive ? 'page' : undefined}
+              className={navClass({ isActive: campActive })}
+            >
+              Lager
+            </Link>
+            <Link
+              to="/menus"
+              aria-current={menuActive ? 'page' : undefined}
+              className={navClass({ isActive: menuActive })}
+            >
+              Menüplan
+            </Link>
+            <NavLink to="/shopping-lists" className={navClass}>
+              Einkaufslisten
+            </NavLink>
+          </nav>
+          <Button
+            variant="ghost"
+            className="col-start-2 row-start-1 justify-self-end px-2 text-stone-700 underline decoration-stone-400 underline-offset-4 lg:col-start-3"
+            onClick={() => void logout()}
+          >
+            Abmelden
+          </Button>
+        </div>
+      </header>
       <div className="flex min-w-0 flex-1 flex-col">
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 [overflow-wrap:anywhere] sm:px-10 sm:py-12">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 [overflow-wrap:anywhere] sm:px-8 sm:py-12"
+        >
           <Suspense fallback={<p role="status">Seite wird geladen …</p>}>
             <Outlet />
           </Suspense>
@@ -85,5 +101,5 @@ export function Layout() {
   )
 }
 function navClass({ isActive }: { isActive: boolean }) {
-  return `flex min-h-11 items-center whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium ${isActive ? 'bg-white text-forest' : 'text-white/85 hover:bg-white/10'}`
+  return `flex min-h-11 items-center whitespace-nowrap border-b-2 py-2 text-sm ${isActive ? 'border-forest font-semibold text-forest' : 'border-transparent text-stone-700 hover:border-stone-500'}`
 }

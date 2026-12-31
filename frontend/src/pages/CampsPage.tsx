@@ -37,37 +37,44 @@ export function CampsPage() {
       ) : isError ? (
         <p role="alert">Lager konnten nicht geladen werden.</p>
       ) : data?.length ? (
-        <ul className="grid gap-3">
+        <ul className="divide-y border-y">
           {data.map((camp) => (
-            <li key={camp.id} className="rounded-xl border bg-white p-5">
+            <li key={camp.id} className="py-4">
               <h2 className="font-semibold">{camp.name}</h2>
               <p className="mt-1 text-sm text-stone-600">
                 {campDates(camp)}
                 {camp.location ? ` · ${camp.location}` : ''} · {people(camp.headcount)}
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <Button asChild variant="outline">
-                  <Link to={`/camps/${camp.id}/menu`}>Menüplan ansehen</Link>
-                </Button>
-                <Button asChild variant="outline">
-                  <Link to={`/camps/${camp.id}/edit`}>Lager bearbeiten</Link>
-                </Button>
-                {confirm !== camp.id && (
-                  <Button
-                    ref={
-                      deleteAction?.stage === 'cancel' && deleteAction.campId === camp.id
-                        ? deleteActionButton
-                        : undefined
-                    }
-                    type="button"
-                    variant="ghost"
-                    disabled={remove.isPending}
-                    onClick={() => setDeleteAction({ campId: camp.id, stage: 'confirm' })}
-                  >
-                    Lager löschen
-                  </Button>
-                )}
+                <Link
+                  className="pr-3 font-semibold text-forest underline underline-offset-4"
+                  to={`/camps/${camp.id}/menu`}
+                >
+                  Menüplan ansehen
+                </Link>
+                <Link
+                  className="pr-3 font-semibold text-forest underline underline-offset-4"
+                  to={`/camps/${camp.id}/edit`}
+                >
+                  Lager bearbeiten
+                </Link>
               </div>
+              {confirm !== camp.id && (
+                <Button
+                  ref={
+                    deleteAction?.stage === 'cancel' && deleteAction.campId === camp.id
+                      ? deleteActionButton
+                      : undefined
+                  }
+                  type="button"
+                  variant="ghost"
+                  className="mt-2 text-red-700 underline"
+                  disabled={remove.isPending}
+                  onClick={() => setDeleteAction({ campId: camp.id, stage: 'confirm' })}
+                >
+                  Lager löschen
+                </Button>
+              )}
               {confirm === camp.id && (
                 <div
                   role="group"

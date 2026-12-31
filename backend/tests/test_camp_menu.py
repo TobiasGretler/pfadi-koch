@@ -12,6 +12,10 @@ CAMPS = "/api/v1/camps"
 RECIPES = "/api/v1/recipes"
 
 
+def revision(response):
+    return {"expected_updated_at": response.json()["menu_plan"]["updated_at"]}
+
+
 @pytest.fixture
 async def camp_path(client):
     camp = await client.post(CAMPS, headers=OWNER, json={**CAMP, "location": "Berghaus"})
@@ -51,10 +55,10 @@ async def test_camp_detail_and_partial_update(client, camp_path):
 
 async def test_date_edits_keep_offsets_and_reject_orphaning_entries(client, camp_path, recipe):
     menu = f"{camp_path}/menu"
-    await client.post(menu, headers=OWNER)
+    created = await client.post(menu, headers=OWNER)
     meal = {"recipe_id": recipe["id"], "headcount": 24}
     endpoint = f"{menu}/entries/10/dinner"
-    assigned = await client.patch(endpoint, headers=OWNER, json=meal)
+    assigned = await client.patch(endpoint, headers=OWNER, params=revision(created), json=meal)
     assert assigned.status_code == 200
 
     conflict = await client.patch(camp_path, headers=OWNER, json={"end_date": "2026-07-09"})
@@ -66,16 +70,38 @@ async def test_date_edits_keep_offsets_and_reject_orphaning_entries(client, camp
         camp_path, headers=OWNER, json={"start_date": "2026-08-01", "end_date": "2026-08-10"}
     )
     assert shifted.status_code == 200
-    assert (await client.get(menu, headers=OWNER)).json() == {
-        "camp": shifted.json(),
-        "menu_plan": assigned.json()["menu_plan"],
-    }
-    assert (await client.delete(endpoint, headers=OWNER)).status_code == 200
-    shortened = await client.patch(camp_path, headers=OWNER, json={"end_date": "2026-08-01"})
+    shifted_menu = await client.get(menu, headers=OWNER)
+    assert shifted_menu.json()["camp"] == shifted.json()
+    assert shifted_menu.json()["menu_plan"]["entries"] == assigned.json()["menu_plan"]["entries"]
+    assert revision(shifted_menu) != revision(assigned)
+
+    no_op = await client.patch(camp_path, headers=OWNER, json={"start_date": "2026-08-01"})
+    assert no_op.status_code == 200
+    assert revision(await client.get(menu, headers=OWNER)) == revision(shifted_menu)
+    start_only = await client.patch(camp_path, headers=OWNER, json={"start_date": "2026-07-31"})
+    assert start_only.status_code == 200
+    extended_menu = await client.get(menu, headers=OWNER)
+    assert revision(extended_menu) != revision(shifted_menu)
+    assert (
+        extended_menu.json()["menu_plan"]["entries"] == shifted_menu.json()["menu_plan"]["entries"]
+    )
+    rejected = await client.delete(endpoint, headers=OWNER, params=revision(shifted_menu))
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "menu_revision_conflict"
+    assert (
+        await client.delete(endpoint, headers=OWNER, params=revision(extended_menu))
+    ).status_code == 200
+
+    shortened = await client.patch(camp_path, headers=OWNER, json={"end_date": "2026-07-31"})
     assert shortened.status_code == 200
-    first_day = await client.patch(f"{menu}/entries/1/dinner", headers=OWNER, json=meal)
+    current = await client.get(menu, headers=OWNER)
+    first_day = await client.patch(
+        f"{menu}/entries/1/dinner", headers=OWNER, params=revision(current), json=meal
+    )
     assert first_day.status_code == 200
-    past_end = await client.patch(f"{menu}/entries/2/dinner", headers=OWNER, json=meal)
+    past_end = await client.patch(
+        f"{menu}/entries/2/dinner", headers=OWNER, params=revision(first_day), json=meal
+    )
     assert past_end.status_code == 422
 
 
@@ -91,20 +117,29 @@ async def test_menu_assigns_and_replaces_only_valid_owned_recipes(client, camp_p
 
     foreign = await client.post(RECIPES, headers=OTHER, json=RECIPE)
     foreign_meal = {"recipe_id": foreign.json()["id"], "headcount": 24}
-    assert (await client.patch(slot, headers=OWNER, json=foreign_meal)).status_code == 404
+    expected = revision(first)
+    assert (
+        await client.patch(slot, headers=OWNER, params=expected, json=foreign_meal)
+    ).status_code == 404
     for invalid in (0, -1, True, 2_147_483_648):
         response = await client.patch(
-            slot, headers=OWNER, json={"recipe_id": recipe["id"], "headcount": invalid}
+            slot,
+            headers=OWNER,
+            params=expected,
+            json={"recipe_id": recipe["id"], "headcount": invalid},
         )
         assert response.status_code == 422
-    assert (await client.delete(f"{menu}/entries/11/lunch", headers=OWNER)).status_code == 422
-    assert (await client.delete(f"{menu}/entries/0/lunch", headers=OWNER)).status_code == 422
-    assert (await client.delete(f"{menu}/entries/1/invalid", headers=OWNER)).status_code == 422
+    for invalid_slot in ("11/lunch", "0/lunch", "1/invalid"):
+        assert (
+            await client.delete(f"{menu}/entries/{invalid_slot}", headers=OWNER, params=expected)
+        ).status_code == 422
 
     meal = {"recipe_id": recipe["id"], "headcount": 24}
-    assert (await client.patch(slot, headers=OTHER, json=meal)).status_code == 404
-    assert (await client.delete(slot, headers=OTHER)).status_code == 404
-    assigned = await client.patch(slot, headers=OWNER, json=meal)
+    assert (await client.patch(slot, headers=OWNER, json=meal)).status_code == 422
+    assert (await client.delete(slot, headers=OWNER)).status_code == 422
+    assert (await client.patch(slot, headers=OTHER, params=expected, json=meal)).status_code == 404
+    assert (await client.delete(slot, headers=OTHER, params=expected)).status_code == 404
+    assigned = await client.patch(slot, headers=OWNER, params=expected, json=meal)
     assert assigned.status_code == 200
     entry = assigned.json()["menu_plan"]["entries"][0]
     assert entry["day"] == 1
@@ -127,11 +162,18 @@ async def test_menu_assigns_and_replaces_only_valid_owned_recipes(client, camp_p
     )
     assert second.status_code == 201, second.text
     replacement = {"recipe_id": second.json()["id"], "headcount": 12}
-    changed = await client.patch(slot, headers=OWNER, json=replacement)
+    changed = await client.patch(slot, headers=OWNER, params=revision(assigned), json=replacement)
     assert changed.status_code == 200
     assert changed.json()["menu_plan"]["entries"] == [
         {**entry, "recipe_title": "Reis", **replacement}
     ]
+
+    stale_delete = await client.delete(slot, headers=OWNER, params=revision(assigned))
+    stale_patch = await client.patch(slot, headers=OWNER, params=revision(assigned), json=meal)
+    for conflict in (stale_delete, stale_patch):
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"]["code"] == "menu_revision_conflict"
+    assert (await client.get(menu, headers=OWNER)).json() == changed.json()
 
 
 async def test_menu_changes_invalidate_list_and_camp_deletion_cascades(
@@ -157,7 +199,7 @@ async def test_menu_changes_invalidate_list_and_camp_deletion_cascades(
 
     slot = f"{menu}/entries/1/lunch"
     meal = {"recipe_id": recipe["id"], "headcount": 24}
-    assigned = await client.patch(slot, headers=OWNER, json=meal)
+    assigned = await client.patch(slot, headers=OWNER, params=revision(created), json=meal)
     assert assigned.status_code == 200
     assert await db.scalar(select(ShoppingList.is_stale).where(ShoppingList.id == shopping_id))
     assigned_at = await db.scalar(select(MenuPlan.updated_at).where(MenuPlan.id == plan_id))
@@ -168,7 +210,9 @@ async def test_menu_changes_invalidate_list_and_camp_deletion_cascades(
     )
     await db.execute(reset_freshness)
     await db.commit()
-    changed = await client.patch(slot, headers=OWNER, json={**meal, "headcount": 18})
+    changed = await client.patch(
+        slot, headers=OWNER, params=revision(assigned), json={**meal, "headcount": 18}
+    )
     assert changed.status_code == 200
     assert await db.scalar(select(ShoppingList.is_stale).where(ShoppingList.id == shopping_id))
     changed_at = await db.scalar(select(MenuPlan.updated_at).where(MenuPlan.id == plan_id))
@@ -176,14 +220,14 @@ async def test_menu_changes_invalidate_list_and_camp_deletion_cascades(
 
     await db.execute(reset_freshness)
     await db.commit()
-    removed = await client.delete(slot, headers=OWNER)
+    removed = await client.delete(slot, headers=OWNER, params=revision(changed))
     assert removed.status_code == 200
     assert removed.json()["menu_plan"]["entries"] == []
     assert await db.scalar(select(ShoppingList.is_stale).where(ShoppingList.id == shopping_id))
     removed_at = await db.scalar(select(MenuPlan.updated_at).where(MenuPlan.id == plan_id))
     assert removed_at > changed_at
 
-    assigned_again = await client.patch(slot, headers=OWNER, json=meal)
+    assigned_again = await client.patch(slot, headers=OWNER, params=revision(removed), json=meal)
     entry_id = assigned_again.json()["menu_plan"]["entries"][0]["id"]
     deleted = await client.delete(camp_path, headers=OWNER)
     assert deleted.status_code == 204

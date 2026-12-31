@@ -117,6 +117,7 @@ async def test_five_day_camp_from_recipes_to_private_grocery_list(client):
     assert (await client.post(menu, headers=OWNER)).json()["menu_plan"]["id"] == first_plan.json()[
         "menu_plan"
     ]["id"]
+    revision = first_plan.json()["menu_plan"]["updated_at"]
     for day in range(1, 6):
         for meal, index, people in (
             ("breakfast", 0 if day < 4 else 3, 10),
@@ -126,12 +127,14 @@ async def test_five_day_camp_from_recipes_to_private_grocery_list(client):
             saved = await client.patch(
                 f"{menu}/entries/{day}/{meal}",
                 headers=OWNER,
+                params={"expected_updated_at": revision},
                 json={
                     "recipe_id": recipes[index],
                     "headcount": people,
                 },
             )
             assert saved.status_code == 200, saved.text
+            revision = saved.json()["menu_plan"]["updated_at"]
     assert len((await client.get(menu, headers=OWNER)).json()["menu_plan"]["entries"]) == 15
     assert (await client.get(menu, headers=OTHER)).status_code == 404
     assert (await client.get(f"{API}/recipes/{recipes[0]}", headers=OTHER)).status_code == 404

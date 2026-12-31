@@ -292,6 +292,9 @@ Bestätigung erforderlich; bei Abbruch bleibt die Liste unverändert. Die
 Bestätigung gilt nur für die geprüfte Vorschau: Ändern sich deren Grundlagen
 oder Overrides zwischen Vorschau und Commit, wird ein Konflikt gemeldet und
 eine neue Vorschau samt gegebenenfalls erneuter Bestätigung verlangt.
+Auch zwischenzeitliche manuelle Anpassungen, die auf den ursprünglichen Wert
+zurückgesetzt wurden, machen die Vorschau ungültig. Migration `0008` prüft
+zudem vor dem Upgrade, ob eine Mahlzeit ausserhalb ihres Lagerzeitraums liegt.
 
 ```sql
 CREATE TABLE shopping_items (
@@ -301,6 +304,7 @@ CREATE TABLE shopping_items (
   amount           NUMERIC(44, 13) NOT NULL CHECK (amount > 0),
   unit             VARCHAR(20) NOT NULL CHECK (unit IN ('g', 'ml', 'Stk', 'Dose', 'Bund', 'Prise', 'Pkg')),
   amount_override  NUMERIC(44, 13) CHECK (amount_override >= 0), -- NULL = kein Override
+  override_revision BIGINT NOT NULL DEFAULT 0,
   created_at       TIMESTAMPTZ DEFAULT now(),
   CONSTRAINT shopping_items_group_unique UNIQUE (shopping_list_id, ingredient_id, unit)
 );
