@@ -1,9 +1,17 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
+from pydantic.json_schema import SkipJsonSchema
 
 from app.schemas.common import Name, PositiveInt32, Text
 
@@ -58,21 +66,48 @@ class _RecipeBase(BaseModel):
     dietary_labels: list[DietaryLabel] = Field(default_factory=list)
 
 
-class RecipeCreate(_RecipeBase):
-    ingredients: list[IngredientCreate | IngredientReuse] = Field(min_length=1)
+def _distinct_ingredients(
+    ingredients: list[IngredientCreate | IngredientReuse],
+) -> list[IngredientCreate | IngredientReuse]:
+    seen: set[tuple[str | int, Unit]] = set()
+    for item in ingredients:
+        key = (item.ingredient_id if isinstance(item, IngredientReuse) else item.name, item.unit)
+        if key in seen:
+            raise ValueError("Eine Zutat darf pro Einheit nur einmal vorkommen")
+        seen.add(key)
+    return ingredients
 
-    @model_validator(mode="after")
-    def distinct_ingredients(self) -> Self:
-        seen: set[tuple[str | int, Unit]] = set()
-        for item in self.ingredients:
-            key = (
-                item.ingredient_id if isinstance(item, IngredientReuse) else item.name,
-                item.unit,
-            )
-            if key in seen:
-                raise ValueError("Eine Zutat darf pro Einheit nur einmal vorkommen")
-            seen.add(key)
-        return self
+
+_RecipeIngredients = Annotated[
+    list[IngredientCreate | IngredientReuse],
+    Field(min_length=1),
+    AfterValidator(_distinct_ingredients),
+]
+
+
+class RecipeCreate(_RecipeBase):
+    ingredients: _RecipeIngredients
+
+
+class RecipeUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: Name | SkipJsonSchema[None] = None
+    description: Text | None = None
+    instructions: Text | None = None
+    base_servings: PositiveInt32 | SkipJsonSchema[None] = None
+    meal_type: MealType | SkipJsonSchema[None] = None
+    allergens: list[Allergen] | SkipJsonSchema[None] = None
+    dietary_labels: list[DietaryLabel] | SkipJsonSchema[None] = None
+    ingredients: _RecipeIngredients | SkipJsonSchema[None] = None
+
+    @field_validator(
+        "title", "base_servings", "meal_type", "allergens", "dietary_labels", "ingredients"
+    )
+    @classmethod
+    def _reject_explicit_null(cls, value):
+        if value is None:
+            raise ValueError("Dieses Feld darf nicht null sein")
+        return value
 
 
 class RecipeResponse(_RecipeBase):
