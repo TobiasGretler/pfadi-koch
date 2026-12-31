@@ -1,7 +1,27 @@
+import re
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, PlainValidator, field_serializer
+
+_OVERRIDE_PATTERN = r"^[0-9]{1,31}(?:\.[0-9]{1,13})?$"
+
+
+def _parse_override(value: object) -> Decimal:
+    if not isinstance(value, str) or re.fullmatch(_OVERRIDE_PATTERN, value) is None:
+        raise ValueError(
+            "Gib die Menge als Dezimaltext mit höchstens 31 Vor- und 13 Nachkommastellen ein."
+        )
+    return Decimal(value)
+
+
+_OverrideQuantity = Annotated[
+    Decimal,
+    PlainValidator(
+        _parse_override, json_schema_input_type=Annotated[str, Field(pattern=_OVERRIDE_PATTERN)]
+    ),
+]
 
 
 class ShoppingItemResponse(BaseModel):
@@ -48,4 +68,4 @@ class ShoppingListGenerate(BaseModel):
 class ShoppingItemUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    amount_override: Decimal | None = Field(ge=0, max_digits=44, decimal_places=13)
+    amount_override: _OverrideQuantity | None

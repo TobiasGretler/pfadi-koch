@@ -1,7 +1,7 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 
-test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({ page, request }, info) => {
+async function confirmedAccount(page: Page, request: APIRequestContext, verifyUnconfirmed = false) {
   const email = `pfadi-${randomUUID()}@example.test`
   const password = randomUUID()
   const credentials = async () => {
@@ -13,10 +13,15 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({ page, req
   await page.getByLabel('Passwort bestätigen').fill(password)
   await page.getByRole('button', { name: 'Registrieren' }).click()
   await expect(page.getByText(/Bestätigungslink/)).toBeVisible()
-  await page.goto('/login')
-  await credentials()
-  await page.getByRole('button', { name: 'Anmelden' }).click()
-  await expect(page.getByRole('alert')).toContainText('Anmeldung nicht möglich')
+  const login = async () => {
+    await page.goto('/login')
+    await credentials()
+    await page.getByRole('button', { name: 'Anmelden' }).click()
+  }
+  if (verifyUnconfirmed) {
+    await login()
+    await expect(page.getByRole('alert')).toContainText('Anmeldung nicht möglich')
+  }
   const mailbox = 'http://127.0.0.1:8025/api/v1'
   let id: string | undefined
   await expect
@@ -32,12 +37,30 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({ page, req
   const link = new URL(HTML.match(/href="([^"]+)"/)[1].replaceAll('&amp;', '&'))
   expect(link.origin).toBe('http://127.0.0.1:54321')
   await page.goto(link.href)
+  await expect(page.getByRole('button', { name: 'Abmelden' })).toBeVisible()
+  return login
+}
+
+test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({
+  page,
+  request,
+  browser,
+  baseURL,
+}, info) => {
+  const readiness = await request.get('http://127.0.0.1:8000/ready')
+  expect(readiness.status()).toBe(200)
+  expect(await readiness.json()).toEqual({ status: 'ready' })
+  const login = await confirmedAccount(page, request, true)
   const logout = page.getByRole('button', { name: 'Abmelden' })
   await logout.click()
-  await credentials()
-  await page.getByRole('button', { name: 'Anmelden' }).click()
-  await expect(page.getByText('Hier ist noch Platz für Abenteuer.')).toBeVisible()
+  await expect(page).toHaveURL(/\/login$/)
+  await login()
+  await expect(page.getByText('Noch keine Lager.', { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 360, height: 800 })
+  const privacyLink = page.getByRole('link', { name: 'Datenschutz', exact: true })
+  await expect
+    .poll(async () => (await privacyLink.boundingBox())?.height ?? 0)
+    .toBeGreaterThanOrEqual(44)
   const checkWidth = async () =>
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
   await page.getByRole('link', { name: 'Einkaufslisten' }).click()
@@ -80,8 +103,20 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({ page, req
   await page.getByRole('link', { name: 'Menüplan', exact: true }).click()
   await page.getByRole('link', { name: /Herbst/ }).click()
   await expect(page.getByRole('heading', { name: /Herbst/ })).toBeVisible()
+  const menuPath = new URL(page.url()).pathname
   await page.getByRole('button', { name: 'Menüplan erstellen' }).click()
   const firstDay = page.getByRole('region', { name: /^Tag 1 ·/ })
+  await expect(page.getByRole('button', { name: 'Tagesansicht' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await expect(page.getByRole('region', { name: /^Tag \d+ ·/ })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Gesamtansicht' }).click()
+  await expect(page.getByRole('region', { name: /^Tag \d+ ·/ })).toHaveCount(6)
+  await expect(firstDay.getByRole('button')).toHaveCount(1)
+  await page.screenshot({ path: info.outputPath('menu-overview-mobile.png'), fullPage: true })
+  await firstDay.getByRole('button', { name: /^Tag öffnen:/ }).click()
+  await expect(firstDay.getByRole('heading', { name: /^Tag 1 ·/ })).toBeFocused()
   await firstDay.getByRole('button', { name: 'Frühstück planen' }).click()
   await firstDay
     .getByRole('combobox', { name: 'Rezept', exact: true })
@@ -91,6 +126,11 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({ page, req
   await expect(firstDay.getByText('Brot', { exact: true })).toBeVisible()
   await checkWidth()
   await page.screenshot({ path: info.outputPath('menu-mobile.png'), fullPage: true })
+  await firstDay.getByRole('link', { name: 'Brot', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Brot', exact: true })).toBeVisible()
+  await expect(page.getByText('Mehl', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Änderungen speichern' })).toHaveCount(0)
+  await page.goBack()
   await page.getByRole('link', { name: 'Einkaufsliste öffnen' }).click()
   await page.getByRole('button', { name: 'Einkaufsliste generieren' }).click()
   await expect(page.getByText('Mehl', { exact: true })).toBeVisible()
@@ -114,8 +154,22 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({ page, req
   await page.getByRole('link', { name: 'Brot bearbeiten' }).click()
   await expect(page.getByLabel('Gluten', { exact: true })).toBeChecked()
   await expect(page.getByLabel('Vegetarisch', { exact: true })).toBeChecked()
-  await page.getByLabel('Menge').fill('750')
-  await page.getByRole('button', { name: 'Änderungen speichern' }).click()
+  const olderEditor = await page.context().newPage()
+  try {
+    await olderEditor.goto(page.url())
+    await expect(olderEditor.getByLabel('Menge')).toHaveValue(/^500(?:\.0+)?$/)
+    await page.getByLabel('Menge').fill('750')
+    await page.getByRole('button', { name: 'Änderungen speichern' }).click()
+    await expect(page.getByRole('heading', { name: 'Deine Rezepte' })).toBeVisible()
+    await olderEditor.getByLabel('Menge').fill('850')
+    await olderEditor.getByRole('button', { name: 'Änderungen speichern' }).click()
+    await expect(
+      olderEditor.getByRole('alert').filter({ hasText: /Rezept.*geändert/ }),
+    ).toBeVisible()
+    await expect(olderEditor.getByLabel('Menge')).toHaveValue('850')
+  } finally {
+    await olderEditor.close()
+  }
   await page.getByRole('button', { name: 'Brot löschen' }).click()
   const confirmation = page.getByRole('dialog')
   await confirmation.getByRole('button', { name: 'Rezept löschen', exact: true }).click()
@@ -136,8 +190,10 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({ page, req
     { times: 1 },
   )
   await page.getByRole('button', { name: 'Neugenerierung speichern' }).click()
-  await expect(page.getByText(/Die Neugenerierung konnte nicht gespeichert werden/)).toBeVisible()
+  await expect(page.getByText(/Speicherstatus der Neugenerierung ist unklar/)).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Vorschau der Neugenerierung' })).not.toBeVisible()
   await expect(page.getByText('1000 g', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Vorschau laden|Neugenerierung prüfen/ }).click()
   await page.getByRole('button', { name: 'Neugenerierung speichern' }).click()
   await expect(page.getByRole('heading', { name: 'Vorschau der Neugenerierung' })).not.toBeVisible()
   await page.reload()
@@ -146,6 +202,68 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({ page, req
   await expect(page).toHaveURL(/\/login$/)
   await page.goto('/recipes')
   await expect(page).toHaveURL(/\/login$/)
+  const signIn = page.getByRole('button', { name: 'Anmelden', exact: true })
+  await expect
+    .poll(async () => (await signIn.boundingBox())?.height ?? 0)
+    .toBeGreaterThanOrEqual(44)
+  const heading = page.getByRole('heading', { name: 'Willkommen zurück' })
+  await page.evaluate(() => document.fonts.ready)
+  const computed = await heading.evaluate((element) => {
+    const ratio = (node: Element) => {
+      const { fontSize, lineHeight } = getComputedStyle(node)
+      return parseFloat(lineHeight) / parseFloat(fontSize)
+    }
+    return {
+      heading: ratio(element),
+      body: ratio(element.parentElement!.querySelector('label')!),
+      font: getComputedStyle(element).fontFamily,
+      tracking: parseFloat(getComputedStyle(element).letterSpacing),
+    }
+  })
+  expect(computed.heading).toBeCloseTo(1.2)
+  expect(computed.body).toBeCloseTo(1.65)
+  expect(computed.tracking).toBeLessThan(0)
+  expect(computed.font).toContain('Libre Baskerville')
+  expect(await page.evaluate(() => document.fonts.check('700 24px "Libre Baskerville"'))).toBe(true)
+  await page.screenshot({ path: info.outputPath('login-mobile.png'), fullPage: true })
+  await login()
+  await expect(logout).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Lagerküche' })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('dashboard-desktop.png'), fullPage: true })
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'Zum Inhalt' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('main')).toBeFocused()
+  await page.goto('/camps')
+  await expect(page.getByRole('heading', { name: 'Herbst', exact: true })).toBeVisible()
+  await page.goto(shoppingPath)
+  await expect(page.getByText('1500 g', { exact: true })).toBeVisible()
+
+  const privateWindow = await browser.newContext({ baseURL })
+  try {
+    const other = await privateWindow.newPage()
+    await confirmedAccount(other, request)
+    await other.goto('/camps')
+    await expect(other.getByText(/Noch keine Lager vorhanden/)).toBeVisible()
+    await other.goto('/recipes')
+    await expect(other.getByText(/Noch keine Rezepte vorhanden/)).toBeVisible()
+    const [foreignMenu] = await Promise.all([
+      other.waitForResponse(
+        (response) => new URL(response.url()).pathname === `/api/v1${menuPath}`,
+      ),
+      other.goto(menuPath),
+    ])
+    expect(foreignMenu.status()).toBe(404)
+    await expect(other.getByRole('heading', { name: 'Menüplan nicht verfügbar' })).toBeVisible()
+    await other.goto(shoppingPath)
+    await expect(other.getByRole('alert')).toContainText('Dieses Lager wurde nicht gefunden.')
+    await other.goto('/shopping-lists')
+    await expect(other.getByText('Noch keine Einkaufslisten vorhanden.')).toBeVisible()
+  } finally {
+    await privateWindow.close()
+  }
   await page.getByRole('link', { name: 'Datenschutz', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Datenschutz' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'kontakt@example.test' })).toHaveAttribute(

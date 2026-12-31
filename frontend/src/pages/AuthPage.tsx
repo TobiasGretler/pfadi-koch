@@ -62,21 +62,16 @@ export function AuthPage({ register: registering }: { register: boolean }) {
   }
   return (
     <div className="flex min-h-screen flex-col">
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-6 py-12">
-        <Link to="/" className="mb-8 text-center text-2xl font-bold text-forest">
-          ◒ Pfadi Koch
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-5 py-12 sm:px-8">
+        <Link to="/" className="wordmark mb-5 self-start text-xl font-bold text-forest">
+          Pfadi Koch
         </Link>
-        <div className="rounded-2xl border bg-white p-7 shadow-sm sm:p-9">
-          <h1 className="text-2xl font-bold">
+        <div className="border-y border-stone-300 py-6 sm:py-8">
+          <h1 className="text-3xl font-bold">
             {registering ? 'Konto erstellen' : 'Willkommen zurück'}
           </h1>
-          <p className="mt-2 text-sm text-stone-500">
-            {registering
-              ? 'Plane dein nächstes Lager mit Pfadi Koch.'
-              : 'Melde dich an, um deine Lagerküche zu planen.'}
-          </p>
           {sent ? (
-            <div className="mt-6 rounded-lg bg-moss p-4 text-sm">
+            <div className="mt-6 rounded-lg bg-forest/10 p-4 text-sm">
               Falls die Registrierung möglich ist, erhältst du eine E-Mail. Öffne zuerst den
               Bestätigungslink und melde dich danach an.{' '}
               <Link className="font-semibold underline" to="/login">
@@ -105,15 +100,16 @@ export function AuthPage({ register: registering }: { register: boolean }) {
               </Button>
             </form>
           )}
-          <p className="mt-6 text-center text-sm text-stone-600">
-            {registering ? 'Schon ein Konto?' : 'Noch kein Konto?'}{' '}
-            <Link
-              className="font-semibold text-forest underline"
-              to={registering ? '/login' : '/register'}
-            >
-              {registering ? 'Anmelden' : 'Registrieren'}
-            </Link>
-          </p>
+          {!sent && (
+            <div className="mt-4 text-sm">
+              <Link
+                className="font-semibold text-forest underline"
+                to={registering ? '/login' : '/register'}
+              >
+                {registering ? 'Anmelden' : 'Registrieren'}
+              </Link>
+            </div>
+          )}
         </div>
       </main>
       <Footer />

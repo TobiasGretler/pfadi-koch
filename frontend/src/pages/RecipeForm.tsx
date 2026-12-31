@@ -3,9 +3,14 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { mealLabels, mealTypes, recipeSchema, units } from '../lib/validation'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { useCreateRecipe } from '../hooks/resources'
-import { recipeErrorStatus, useRecipe, useUpdateRecipe } from '../hooks/recipes'
+import {
+  recipeChangedMessage,
+  recipeErrorStatus,
+  useRecipe,
+  useUpdateRecipe,
+} from '../hooks/recipes'
 import type { CatalogIngredient, Recipe, RecipeInput } from '../lib/contracts'
 import { IngredientPicker } from '@/components/IngredientPicker'
 import { useToast } from '../lib/toast'
@@ -16,6 +21,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Field, Select } from '@/components/ui/controls'
 
 type Values = z.infer<typeof recipeSchema>
+type RecipeDirtyFields = Partial<Record<keyof RecipeInput, unknown>>
 function newIngredient() {
   return { name: '', amount: '1', unit: 'g' as const, category: '' }
 }
@@ -27,14 +33,15 @@ export function RecipeForm() {
 export function RecipeEditPage() {
   const { id = '' } = useParams()
   const recipe = useRecipe(id)
-  const update = useUpdateRecipe(id)
   if (recipe.data) {
     return (
-      <RecipeEditor
+      <RecipeEditSession
         key={recipe.data.id}
-        recipe={recipe.data}
-        save={(data, dirty) => update.mutateAsync(changedFields(data, dirty))}
-        pending={update.isPending}
+        initialRecipe={recipe.data}
+        loadLatest={async () => {
+          const result = await recipe.refetch()
+          return result.isSuccess ? result.data : null
+        }}
       />
     )
   }
@@ -53,14 +60,101 @@ export function RecipeEditPage() {
   )
 }
 
+function RecipeEditSession({
+  initialRecipe,
+  loadLatest,
+}: {
+  initialRecipe: Recipe
+  loadLatest: () => Promise<Recipe | null>
+}) {
+  // The visible draft and its version advance together, only after an explicit reload.
+  const [draft, setDraft] = useState({ recipe: initialRecipe, revision: 0 })
+  const [conflict, setConflict] = useState<string>()
+  const [reloading, setReloading] = useState(false)
+  const [reloadFailed, setReloadFailed] = useState(false)
+  const reloadButton = useRef<HTMLButtonElement>(null)
+  const update = useUpdateRecipe(String(draft.recipe.id))
+
+  useLayoutEffect(() => {
+    if (conflict && !reloading) reloadButton.current?.focus()
+  }, [conflict, reloading])
+
+  async function save(data: RecipeInput, dirty: RecipeDirtyFields) {
+    try {
+      await update.mutateAsync({
+        data: changedFields(data, dirty),
+        expectedUpdatedAt: draft.recipe.updated_at,
+      })
+    } catch (error) {
+      setConflict(recipeChangedMessage(error))
+      throw error
+    }
+  }
+
+  async function reload() {
+    setReloading(true)
+    setReloadFailed(false)
+    const latest = await loadLatest()
+    setReloading(false)
+    if (latest === null) {
+      setReloadFailed(true)
+      return
+    }
+    setDraft({ recipe: latest, revision: draft.revision + 1 })
+    setConflict(undefined)
+  }
+
+  return (
+    <RecipeEditor
+      key={draft.revision}
+      recipe={draft.recipe}
+      save={save}
+      pending={update.isPending}
+      saveDisabled={Boolean(conflict)}
+      focusTitle={draft.revision > 0}
+      notice={
+        conflict && (
+          <div className="border-l-4 border-red-700 px-4 py-3">
+            <p role="alert">
+              <strong>{conflict}</strong> Deine Eingaben sind noch sichtbar. Beim Neuladen werden
+              sie verworfen.
+            </p>
+            <Button
+              ref={reloadButton}
+              type="button"
+              variant="outline"
+              disabled={reloading}
+              className="mt-3"
+              onClick={() => void reload()}
+            >
+              {reloading ? 'Rezept wird neu geladen …' : 'Änderungen verwerfen und neu laden'}
+            </Button>
+            {reloadFailed && (
+              <p role="alert" className="mt-2 text-sm text-red-700">
+                Das Rezept konnte nicht neu geladen werden. Deine Eingaben bleiben erhalten.
+              </p>
+            )}
+          </div>
+        )
+      }
+    />
+  )
+}
+
 function RecipeEditor({
   recipe,
   save,
   pending,
+  saveDisabled,
+  focusTitle,
+  notice,
 }: {
   recipe?: Recipe
-  save: (data: RecipeInput, dirty: Partial<Record<keyof RecipeInput, unknown>>) => Promise<unknown>
+  save: (data: RecipeInput, dirty: RecipeDirtyFields) => Promise<unknown>
   pending: boolean
+  saveDisabled?: boolean
+  focusTitle?: boolean
+  notice?: ReactNode
 }) {
   const [names, setNames] = useState<Record<number, string>>(() =>
     Object.fromEntries(recipe?.ingredients.map((item) => [item.ingredient_id, item.name]) ?? []),
@@ -103,6 +197,9 @@ function RecipeEditor({
       focusAfterUpdate.current = null
     }
   }, [fields, setFocus])
+  useLayoutEffect(() => {
+    if (focusTitle) setFocus('title')
+  }, [focusTitle, setFocus])
   const toast = useToast()
   const navigate = useNavigate()
   function selectIngredient(index: number, selected: CatalogIngredient | null) {
@@ -120,6 +217,7 @@ function RecipeEditor({
   }
   const ingredientError = errors.ingredients?.root?.message ?? errors.ingredients?.message
   async function submit(values: Values) {
+    if (saveDisabled) return
     try {
       await save(
         {
@@ -136,7 +234,7 @@ function RecipeEditor({
       )
       navigate('/recipes')
     } catch {
-      /* Global API notification. */
+      /* Errors are shown by the editor or the global API notification. */
     }
   }
   return (
@@ -150,7 +248,7 @@ function RecipeEditor({
       <form
         onSubmit={handleSubmit(submit)}
         noValidate
-        className="space-y-6 rounded-2xl border bg-white p-6 shadow-sm"
+        className="space-y-6 rounded-2xl border bg-white p-6"
       >
         <Field label="Titel" error={errors.title?.message}>
           <Input {...register('title')} />
@@ -177,9 +275,6 @@ function RecipeEditor({
         </div>
         <fieldset>
           <legend className="font-semibold">Zutaten</legend>
-          <p className="mt-1 text-sm text-stone-500">
-            Zutaten werden einzeln erfasst und nicht anhand ähnlicher Namen zusammengeführt.
-          </p>
           <div className="mt-3 space-y-4">
             {fields.map((field, i) => (
               <div key={field.id} className="rounded-xl border bg-stone-50 p-4">
@@ -260,7 +355,7 @@ function RecipeEditor({
                 ['egg', 'Ei'],
               ] as const
             ).map(([value, label]) => (
-              <label key={value} className="text-sm">
+              <label key={value} className="gap-2 text-sm">
                 <input type="checkbox" value={value} {...register('allergens')} /> {label}
               </label>
             ))}
@@ -275,7 +370,7 @@ function RecipeEditor({
                 ['vegetarian', 'Vegetarisch'],
               ] as const
             ).map(([value, label]) => (
-              <label key={value} className="text-sm">
+              <label key={value} className="gap-2 text-sm">
                 <input type="checkbox" value={value} {...register('dietary_labels')} /> {label}
               </label>
             ))}
@@ -285,7 +380,8 @@ function RecipeEditor({
             Allergensicherheit.
           </p>
         </fieldset>
-        <Button disabled={pending}>
+        {notice}
+        <Button disabled={pending || saveDisabled}>
           {pending ? 'Wird gespeichert …' : recipe ? 'Änderungen speichern' : 'Rezept erstellen'}
         </Button>
       </form>

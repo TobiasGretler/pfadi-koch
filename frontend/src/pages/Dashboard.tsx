@@ -2,10 +2,9 @@ import { Link } from 'react-router-dom'
 import { campDates, people } from '../lib/format'
 import { useAuth } from '../lib/auth'
 import { useCamps } from '../hooks/resources'
-import { linkButton } from '@/components/ui/button'
+import { Button, linkButton } from '@/components/ui/button'
 import type { Camp } from '../lib/contracts'
 
-const card = 'rounded-2xl border bg-white p-6 shadow-sm'
 export function Dashboard() {
   const { session } = useAuth()
   const name = session?.user.user_metadata?.name
@@ -13,59 +12,30 @@ export function Dashboard() {
   const { data, isLoading, isError } = useCamps(3)
   return (
     <>
-      <p className="text-sm font-semibold uppercase tracking-widest text-forest">
-        Deine Lagerküche
-      </p>
-      <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
-        {displayName ? `Hoi ${displayName}!` : 'Hoi und willkommen!'}
-      </h1>
-      {!displayName && session?.user.email && (
-        <p className="mt-1 truncate text-sm text-stone-500">{session.user.email}</p>
-      )}
-      <p className="mt-3 text-stone-600">Alles bereit für dein nächstes Lager?</p>
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
-        <div className={card}>
-          <svg
-            aria-hidden="true"
-            className="size-7 text-forest"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinejoin="round"
-          >
-            <path d="M3 4h5q4 0 4 3 0-3 4-3h5v15h-5q-4 0-4 2 0-2-4-2H3zM12 7v14" />
-          </svg>
-          <h2 className="mt-3 text-xl font-bold">Ideen festhalten</h2>
-          <p className="mb-5 mt-2 text-sm text-stone-600">
-            Erfasse deine Lieblingsrezepte für die Lagerküche.
-          </p>
-          <Link className={linkButton} to="/recipes/new">
-            Neues Rezept
-          </Link>
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-300 pb-6">
+        <div>
+          <h1 className="text-3xl font-bold sm:text-4xl">
+            {displayName ? `Hoi ${displayName}` : 'Lagerküche'}
+          </h1>
+          {!displayName && session?.user.email && (
+            <p
+              className="mt-2 max-w-[32ch] truncate text-sm text-stone-600"
+              title={session.user.email}
+            >
+              {session.user.email}
+            </p>
+          )}
         </div>
-        <div className={card}>
-          <svg
-            aria-hidden="true"
-            className="size-7 text-forest"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            strokeLinejoin="round"
-          >
-            <path d="M10 3l12 17H2L14 3M8 20l4-7 4 7" />
-          </svg>
-          <h2 className="mt-3 text-xl font-bold">Lager vorbereiten</h2>
-          <p className="mb-5 mt-2 text-sm text-stone-600">
-            Lege ein Lager mit Zeitraum und Teilnehmerzahl an.
-          </p>
+        <div className="flex flex-wrap items-center gap-3">
           <Link className={linkButton} to="/camps/new">
             Neues Lager
           </Link>
+          <Button asChild variant="outline">
+            <Link to="/recipes/new">Neues Rezept</Link>
+          </Button>
         </div>
-      </div>
-      <section className="mt-10">
+      </header>
+      <section className="mt-7 max-w-4xl">
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-xl font-bold">Letzte Lager</h2>
           <Link className="text-sm font-semibold text-forest underline" to="/camps">
@@ -79,21 +49,13 @@ export function Dashboard() {
             Die Lager konnten nicht geladen werden. Bitte versuche es später erneut.
           </p>
         ) : data?.length ? (
-          <div className="mt-4 grid gap-3">
+          <div className="mt-3 divide-y border-y">
             {data.map((c) => (
               <CampCard key={c.id} camp={c} />
             ))}
           </div>
         ) : (
-          <div className={`${card} mt-4`}>
-            <p className="font-semibold">Hier ist noch Platz für Abenteuer.</p>
-            <p className="mt-2 text-sm text-stone-600">
-              Erstelle dein erstes Lager und halte die wichtigsten Eckdaten fest.
-            </p>
-            <Link className="mt-4 inline-block font-semibold text-forest underline" to="/camps/new">
-              Erstes Lager erstellen →
-            </Link>
-          </div>
+          <p className="border-y py-6 text-stone-600">Noch keine Lager.</p>
         )}
       </section>
     </>
@@ -101,14 +63,17 @@ export function Dashboard() {
 }
 function CampCard({ camp }: { camp: Camp }) {
   return (
-    <article className="rounded-xl border bg-white p-5">
-      <h3 className="font-semibold">{camp.name}</h3>
-      <p className="mt-1 text-sm text-stone-600">
-        {campDates(camp)}
-        {camp.location ? ` · ${camp.location}` : ''} · {people(camp.headcount)}
-      </p>
+    <article className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 py-3">
+      <div>
+        <h3 className="font-semibold">{camp.name}</h3>
+        <p className="mt-1 text-sm text-stone-600">
+          {campDates(camp)}
+          {camp.location ? ` · ${camp.location}` : ''} · {people(camp.headcount)}
+        </p>
+      </div>
       <Link
-        className="mt-3 inline-block text-sm font-semibold text-forest underline"
+        className="text-sm font-semibold text-forest underline underline-offset-4"
+        aria-label={`Menüplan ansehen: ${camp.name}`}
         to={`/camps/${camp.id}/menu`}
       >
         Menüplan ansehen →

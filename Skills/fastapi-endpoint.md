@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.user import User
+from pydantic import AwareDatetime
 from app.schemas.recipe import RecipeCreate, RecipeUpdate, RecipeResponse
 from app.services import recipe_service
 
@@ -66,10 +67,11 @@ async def create_recipe(
 async def update_recipe(
     id: int,
     data: RecipeUpdate,
+    expected_updated_at: AwareDatetime,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return await recipe_service.update(db, id, data, current_user.id)
+    return await recipe_service.update(db, id, data, current_user.id, expected_updated_at=expected_updated_at)
 
 
 @router.delete("/{id}", status_code=204)
@@ -87,6 +89,7 @@ Regeln für Routes:
 - `POST` gibt `status_code=201` zurück
 - `DELETE` gibt `status_code=204` zurück (kein Body)
 - `PATCH` für Updates, nicht `PUT`
+- Rezept- und Menüzuweisungsänderungen vergleichen die geladene Revision unter der Inhabersperre. Bei veraltetem Stand `409` melden, bevor Daten geändert werden.
 - Keine try/except in Routes — Exceptions kommen aus dem Service
 
 ---
@@ -171,8 +174,9 @@ Regeln für Services:
 - Menüeinträge verweisen auf das aktuelle Rezept. Änderungen an Menüeinträgen und berechnungsrelevanten Daten verwendeter Rezepte oder Zutaten markieren die gespeicherte Liste in derselben Transaktion als veraltet.
 - Vor Neugenerierung berechnete und erhaltene manuelle Mengen getrennt anzeigen; Overrides nur bei gleicher Zutaten-ID und Gruppe in kanonischer Einheit erhalten. Entfallende Overrides vor dem Verwerfen auflisten und ausdrücklich bestätigen lassen; Abbruch verändert nichts.
 - Die bestätigte Vorschau transaktional auf zwischenzeitliche Änderungen prüfen. Bei Konflikt keine Änderungen übernehmen und eine neue Vorschau verlangen; andernfalls Neugenerierung und Statusaktualisierung atomar speichern.
+- Manuelle Einkaufsmengen als Dezimalstrings annehmen, nicht als JSON-Zahlen. `null` entfernt eine Anpassung.
 - `model_dump(exclude_unset=True)` bei Updates — nur geänderte Felder schreiben
-- Nach `commit()` immer `refresh()` damit Beziehungen aktuell sind
+- Die Antwort vor dem Commit aus den geschriebenen Zeilen bilden, wenn ein paralleles Löschen oder Schreiben die Antwort sonst verfälschen könnte.
 
 ---
 

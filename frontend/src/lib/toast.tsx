@@ -18,7 +18,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {notice && (
         <div
           role={notice.error ? 'alert' : 'status'}
-          className={`pointer-events-none fixed bottom-4 right-4 z-50 w-[min(24rem,calc(100vw-2rem))] rounded-lg p-4 text-sm text-white shadow-lg ${notice.error ? 'bg-red-800' : 'bg-forest'}`}
+          className={`pointer-events-none fixed bottom-4 right-4 z-50 w-[min(24rem,calc(100vw-2rem))] rounded-lg border border-white/30 p-4 text-sm text-white ${notice.error ? 'bg-red-800' : 'bg-forest'}`}
         >
           {notice.message}
         </div>

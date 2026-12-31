@@ -1,13 +1,14 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
+from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import CurrentUser, get_current_user
 from app.schemas.camp import CampCreate, CampDatesConflictResponse, CampResponse, CampUpdate
 from app.schemas.common import MAX_INT
-from app.schemas.menu import CampMenuResponse, MenuEntryUpdate
+from app.schemas.menu import CampMenuResponse, MenuEntryUpdate, MenuRevisionConflictResponse
 from app.schemas.recipe import MealType
 from app.services import camp_service, menu_service
 
@@ -15,6 +16,7 @@ router = APIRouter(prefix="/camps", tags=["camps"])
 
 CampID = Annotated[int, Path(gt=0, le=MAX_INT)]
 CampDay = Annotated[int, Path(gt=0, le=MAX_INT, description="Lagertag, beginnend bei 1")]
+MenuRevision = Annotated[AwareDatetime, Query(description="Zuletzt geladener Stand des Menüplans")]
 
 
 @router.get("", response_model=list[CampResponse])
@@ -85,24 +87,38 @@ async def create_menu_plan(
     return await menu_service.create_plan(db, camp_id, user.id)
 
 
-@router.patch("/{camp_id}/menu/entries/{day}/{meal_type}", response_model=CampMenuResponse)
+@router.patch(
+    "/{camp_id}/menu/entries/{day}/{meal_type}",
+    response_model=CampMenuResponse,
+    responses={409: {"model": MenuRevisionConflictResponse}},
+)
 async def assign_menu_entry(
     camp_id: CampID,
     day: CampDay,
     meal_type: MealType,
     data: MenuEntryUpdate,
+    expected_updated_at: MenuRevision,
     user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await menu_service.assign_entry(db, camp_id, day, meal_type, data, user.id)
+    return await menu_service.assign_entry(
+        db, camp_id, day, meal_type, data, user.id, expected_updated_at
+    )
 
 
-@router.delete("/{camp_id}/menu/entries/{day}/{meal_type}", response_model=CampMenuResponse)
+@router.delete(
+    "/{camp_id}/menu/entries/{day}/{meal_type}",
+    response_model=CampMenuResponse,
+    responses={409: {"model": MenuRevisionConflictResponse}},
+)
 async def remove_menu_entry(
     camp_id: CampID,
     day: CampDay,
     meal_type: MealType,
+    expected_updated_at: MenuRevision,
     user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await menu_service.remove_entry(db, camp_id, day, meal_type, user.id)
+    return await menu_service.remove_entry(
+        db, camp_id, day, meal_type, user.id, expected_updated_at
+    )

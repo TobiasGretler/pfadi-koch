@@ -2,7 +2,8 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy import update as update_row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Camp, MenuEntry, MenuPlan
@@ -58,6 +59,13 @@ async def update(db: AsyncSession, camp_id: int, data: CampUpdate, user_id: UUID
                 "Entferne zuerst die Mahlzeiten ausserhalb des neuen Zeitraums.",
             )
             raise HTTPException(status_code=409, detail=conflict.model_dump())
+
+    if start_date != camp.start_date or end_date != camp.end_date:
+        await db.execute(
+            update_row(MenuPlan)
+            .where(MenuPlan.camp_id == camp.id)
+            .values(updated_at=func.clock_timestamp())
+        )
 
     for name, value in changes.items():
         setattr(camp, name, value)

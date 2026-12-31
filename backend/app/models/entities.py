@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Uuid,
     false,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -174,6 +176,7 @@ class ShoppingItem(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(44, 13))
     unit: Mapped[str] = mapped_column(String(20))
     amount_override: Mapped[Decimal | None] = mapped_column(Numeric(44, 13))
+    override_revision: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

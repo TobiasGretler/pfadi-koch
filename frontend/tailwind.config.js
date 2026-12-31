@@ -1,6 +1,17 @@
+import colors from 'tailwindcss/colors'
+import defaultTheme from 'tailwindcss/defaultTheme'
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
-  theme: { extend: { colors: { forest: '#214f3b', cream: '#f8f7f0', moss: '#e7eddf' } } },
+  theme: {
+    fontSize: Object.fromEntries(
+      Object.entries(defaultTheme.fontSize).map(([name, [size]]) => [
+        name,
+        [size, { lineHeight: 'var(--type-leading, 1.65)' }],
+      ]),
+    ),
+    extend: { colors: { forest: '#214f3b', stone: colors.neutral } },
+  },
   plugins: [],
 }

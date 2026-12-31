@@ -9,6 +9,9 @@ import { Input } from '../components/ui/input'
 import { useCampMenu, useCamps } from '../hooks/resources'
 import {
   isShoppingConflict,
+  isShoppingMissing,
+  isShoppingOutcomeUnknown,
+  shoppingError,
   useGenerateShoppingList,
   useShoppingLists,
   useShoppingPreview,
@@ -44,12 +47,12 @@ function GroupedItems({ items, listId }: { items: ShoppingItem[]; listId?: numbe
   }
 
   return (
-    <div className="mt-4 space-y-5">
+    <div className="mt-4 space-y-4">
       {[...groups]
         .sort(([a], [b]) => a.localeCompare(b, 'de-CH'))
         .map(([category, group]) => (
           <div key={category}>
-            <h4 className="border-b pb-1 font-semibold text-stone-700">{category}</h4>
+            <h4 className="border-b pb-1 text-sm font-semibold text-stone-700">{category}</h4>
             <ul className="divide-y">
               {group
                 .sort(
@@ -58,21 +61,26 @@ function GroupedItems({ items, listId }: { items: ShoppingItem[]; listId?: numbe
                     a.unit.localeCompare(b.unit),
                 )
                 .map((item) => (
-                  <li key={`${item.ingredient_id}:${item.unit}`} className="space-y-2 py-3">
-                    <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
-                      <p className="font-semibold">{item.ingredient_name}</p>
-                      <div>
-                        <p>
-                          {item.amount_override ?? item.amount} {item.unit}
+                  <li
+                    key={`${item.ingredient_id}:${item.unit}`}
+                    className="grid grid-cols-2 items-baseline gap-x-4 gap-y-1 py-2"
+                  >
+                    <p className="min-w-0 break-words font-medium">{item.ingredient_name}</p>
+                    <div className="min-w-0 break-words text-right tabular-nums">
+                      <p className="font-medium">
+                        {item.amount_override ?? item.amount} {item.unit}
+                      </p>
+                      {item.amount_override !== null && (
+                        <p className="text-sm text-stone-600">
+                          Manuell angepasst · Berechnet: {item.amount} {item.unit}
                         </p>
-                        {item.amount_override !== null && (
-                          <p className="text-sm text-stone-600">
-                            Manuell angepasst · Berechnet: {item.amount} {item.unit}
-                          </p>
-                        )}
-                      </div>
+                      )}
                     </div>
-                    {listId !== undefined && <OverrideControl listId={listId} item={item} />}
+                    {listId !== undefined && (
+                      <div className="col-span-2">
+                        <OverrideControl listId={listId} item={item} />
+                      </div>
+                    )}
                   </li>
                 ))}
             </ul>
@@ -84,6 +92,7 @@ function GroupedItems({ items, listId }: { items: ShoppingItem[]; listId?: numbe
 
 function OverrideControl({ listId, item }: { listId: number; item: ShoppingItem }) {
   const [editing, setEditing] = useState(false)
+  const [notice, setNotice] = useState<string>()
   const trigger = useRef<HTMLButtonElement>(null)
   const restoreFocus = useRef(false)
 
@@ -94,17 +103,31 @@ function OverrideControl({ listId, item }: { listId: number; item: ShoppingItem 
     }
   }, [editing])
 
-  function close() {
+  function close(message?: string) {
     restoreFocus.current = true
+    setNotice(message)
     setEditing(false)
   }
 
   return editing ? (
     <OverrideEditor listId={listId} item={item} close={close} />
   ) : (
-    <Button ref={trigger} type="button" variant="ghost" onClick={() => setEditing(true)}>
-      Menge anpassen
-    </Button>
+    <>
+      {notice && (
+        <p role="alert" className="text-sm text-red-700">
+          {notice}
+        </p>
+      )}
+      <Button
+        ref={trigger}
+        type="button"
+        variant="ghost"
+        className="-ml-3 min-h-11 px-3"
+        onClick={() => setEditing(true)}
+      >
+        Menge anpassen
+      </Button>
+    </>
   )
 }
 
@@ -115,8 +138,10 @@ function OverrideEditor({
 }: {
   listId: number
   item: ShoppingItem
-  close: () => void
+  close: (message?: string) => void
 }) {
+  const clearHint = useId()
+  const hasOverride = item.amount_override !== null
   const save = useUpdateShoppingItem(listId, item.ingredient_id, item.unit)
   const toast = useToast()
   const { control, handleSubmit, setFocus } = useForm<OverrideFields>({
@@ -136,6 +161,15 @@ function OverrideEditor({
           close()
           toast('Menge gespeichert.')
         },
+        onError: (error) => {
+          if (isShoppingMissing(error)) {
+            close(shoppingError(error, 'Diese Position wurde nicht gefunden.'))
+          } else if (isShoppingOutcomeUnknown(error)) {
+            close(
+              'Der Speicherstatus der Menge ist unklar. Prüfe den aktuellen Stand, bevor du erneut speicherst.',
+            )
+          }
+        },
       },
     )
   }
@@ -153,6 +187,7 @@ function OverrideEditor({
             <Input
               {...field}
               aria-invalid={fieldState.invalid}
+              aria-describedby={hasOverride ? clearHint : undefined}
               inputMode="decimal"
               className="max-w-64"
               disabled={save.isPending}
@@ -160,27 +195,22 @@ function OverrideEditor({
           </Field>
         )}
       />
+      {hasOverride && (
+        <p id={clearHint} className="text-sm text-stone-600">
+          Feld leeren und speichern, um wieder die berechnete Menge zu verwenden.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={save.isPending}>
           Menge speichern
         </Button>
-        {item.amount_override !== null && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={save.isPending}
-            onClick={() => apply(null)}
-          >
-            Manuelle Menge entfernen
-          </Button>
-        )}
-        <Button type="button" variant="ghost" disabled={save.isPending} onClick={close}>
+        <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => close()}>
           Abbrechen
         </Button>
       </div>
       {save.isError && (
         <p role="alert" className="text-sm text-red-700">
-          Die Menge konnte nicht gespeichert werden.
+          {shoppingError(save.error, 'Die Menge konnte nicht gespeichert werden.')}
         </p>
       )}
     </form>
@@ -197,6 +227,14 @@ function Regeneration({ camp }: { camp: number }) {
   const previewHeading = useRef<HTMLHeadingElement>(null)
   const restoreFocus = useRef(false)
   const conflict = isShoppingConflict(generate.error)
+  const unknown = isShoppingOutcomeUnknown(generate.error)
+  const saveProblem = !generate.isError
+    ? undefined
+    : conflict
+      ? 'Die Einkaufsliste hat sich geändert. Bitte lade eine neue Vorschau.'
+      : unknown
+        ? 'Der Speicherstatus der Neugenerierung ist unklar. Prüfe den aktuellen Stand, bevor du erneut speicherst.'
+        : shoppingError(generate.error, 'Die Neugenerierung konnte nicht gespeichert werden.')
 
   useLayoutEffect(() => {
     if (preview) {
@@ -228,7 +266,12 @@ function Regeneration({ camp }: { camp: number }) {
       {
         onSuccess: closePreview,
         onError: (error) => {
-          if (isShoppingConflict(error)) closePreview()
+          if (
+            isShoppingConflict(error) ||
+            isShoppingMissing(error) ||
+            isShoppingOutcomeUnknown(error)
+          )
+            closePreview()
         },
       },
     )
@@ -237,14 +280,16 @@ function Regeneration({ camp }: { camp: number }) {
   if (!preview)
     return (
       <div className="mt-4 space-y-2">
-        {conflict && (
+        {saveProblem && (
           <p role="alert" className="text-red-700">
-            Die Einkaufsliste hat sich geändert. Bitte lade eine neue Vorschau.
+            {saveProblem}
           </p>
         )}
         {request.isError && (
           <p role="alert" className="text-red-700">
-            Die Vorschau konnte nicht geladen werden.
+            {isShoppingOutcomeUnknown(request.error)
+              ? 'Die Vorschau konnte nicht geladen werden.'
+              : shoppingError(request.error, 'Die Vorschau konnte nicht geladen werden.')}
           </p>
         )}
         <Button
@@ -264,19 +309,22 @@ function Regeneration({ camp }: { camp: number }) {
 
   const removals = preview.removed_overrides
   return (
-    <section aria-labelledby={heading} className="mt-4 rounded-lg border bg-stone-50 p-4">
+    <section aria-labelledby={heading} className="mt-5 border-l-2 border-forest/30 pl-4">
       <h3 id={heading} ref={previewHeading} tabIndex={-1} className="font-bold">
         Vorschau der Neugenerierung
       </h3>
       <GroupedItems items={preview.items} />
       {!!removals.length && (
-        <div className="mt-4 space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3">
-          <h4 className="font-semibold">Entfallende manuelle Anpassungen</h4>
-          <ul className="list-disc pl-5">
+        <div className="mt-4 space-y-2 border-t border-red-200 pt-3">
+          <h4 className="font-semibold text-red-700">Entfallende manuelle Anpassungen</h4>
+          <ul className="divide-y">
             {removals.map((item) => (
-              <li key={`${item.ingredient_id}:${item.unit}`}>
-                {item.ingredient_name} –{' '}
-                <span>
+              <li
+                key={`${item.ingredient_id}:${item.unit}`}
+                className="grid grid-cols-2 items-baseline gap-x-4 py-2"
+              >
+                <span className="min-w-0 break-words">{item.ingredient_name}</span>
+                <span className="min-w-0 break-words text-right tabular-nums">
                   {item.amount_override} {item.unit}
                 </span>
               </li>
@@ -294,9 +342,9 @@ function Regeneration({ camp }: { camp: number }) {
           </label>
         </div>
       )}
-      {generate.isError && (
+      {saveProblem && (
         <p role="alert" className="mt-3 text-red-700">
-          Die Neugenerierung konnte nicht gespeichert werden. Die bisherige Liste bleibt erhalten.
+          {saveProblem}
         </p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
@@ -324,7 +372,7 @@ function InitialGeneration({ camp, name }: { camp: number; name: string }) {
   const menu = useCampMenu(String(camp))
   const generate = useGenerateShoppingList(camp)
   return (
-    <section className="rounded-2xl border bg-white p-6 shadow-sm">
+    <section className="border-t pt-5">
       <h2 className="text-xl font-bold">{name}</h2>
       <Link
         className="mt-2 inline-block font-semibold text-forest underline"
@@ -346,7 +394,9 @@ function InitialGeneration({ camp, name }: { camp: number; name: string }) {
         <div className="mt-3 space-y-2">
           {generate.isError && (
             <p role="alert" className="text-red-700">
-              Die Einkaufsliste konnte nicht generiert werden.
+              {isShoppingOutcomeUnknown(generate.error)
+                ? 'Der Speicherstatus ist unklar. Prüfe die Einkaufslisten, bevor du es erneut versuchst.'
+                : shoppingError(generate.error, 'Die Einkaufsliste konnte nicht generiert werden.')}
             </p>
           )}
           <Button
@@ -419,25 +469,22 @@ export function ShoppingListsPage() {
 
 function SavedList({ list }: { list: ShoppingList }) {
   return (
-    <section className="rounded-2xl border bg-white p-6 shadow-sm">
+    <section className="border-t pt-5">
       <h2 className="text-xl font-bold">{list.camp_name}</h2>
-      <p className="mt-2 text-sm text-stone-600">
-        Letzte Generierung:{' '}
-        <time dateTime={list.generated_at}>
-          {new Date(list.generated_at).toLocaleString('de-CH')}
-        </time>
-      </p>
-      <p
-        className={`mt-2 text-sm font-semibold ${list.is_stale ? 'text-amber-700' : 'text-forest'}`}
-      >
-        {list.is_stale ? 'Veraltet – bitte neu generieren.' : 'Aktuell'}
-      </p>
-      <Link
-        className="mt-2 inline-block text-sm font-semibold text-forest underline"
-        to={`/camps/${list.camp_id}/menu`}
-      >
-        Menüplan ansehen →
-      </Link>
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+        <p className="text-stone-600">
+          Letzte Generierung:{' '}
+          <time dateTime={list.generated_at}>
+            {new Date(list.generated_at).toLocaleString('de-CH')}
+          </time>
+        </p>
+        <p className={`font-semibold ${list.is_stale ? 'text-red-700' : 'text-forest'}`}>
+          {list.is_stale ? 'Veraltet – bitte neu generieren.' : 'Aktuell'}
+        </p>
+        <Link className="font-semibold text-forest underline" to={`/camps/${list.camp_id}/menu`}>
+          Menüplan ansehen →
+        </Link>
+      </div>
       <h3 className="sr-only">Gespeicherte Zutaten</h3>
       <GroupedItems items={list.items} listId={list.id} />
       <Regeneration camp={list.camp_id} />

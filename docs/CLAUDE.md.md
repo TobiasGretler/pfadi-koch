@@ -67,9 +67,10 @@ Implementiert:
 - Rezepte suchen, bearbeiten und löschen; bei Menüzuweisungen ist die Löschung gesperrt
 - Lager bearbeiten und löschen; Mahlzeiten pro Tag mit eigener Personenanzahl planen
 - Einkaufslisten berechnen, nach Kategorie anzeigen, Mengen überschreiben und eine Neugenerierung vor dem Speichern prüfen
+- Rezepte sind direkt aus dem Menüplan lesbar. Auf kleinen Bildschirmen steht die Tagesansicht im Vordergrund.
 
 Für die Abnahme offen:
-- Registrierung, E-Mail-Bestätigung und Anmeldung im gehosteten Supabase-Projekt prüfen
+- Bestätigungs-E-Mail und Anmeldung mit gehostetem Supabase Auth wurden vom Nutzer bestätigt. Abmeldung, Persistenz und Zugriffsschutz mit zwei Konten im gehosteten Aufbau abnehmen.
 - Ein reales Lager mit unabhängig ermittelter Einkaufsliste abnehmen. Der automatisierte Fünf-Tage-Fall verwendet Beispieldaten.
 
 Nächste Schritte:
@@ -126,6 +127,7 @@ backend/
 - Zutaten aus dem privaten Katalog auswählen oder manuell erfassen; nur gleiche Zutaten-ID und Einheitengruppe aggregieren, nie ähnliche Namen automatisch zusammenführen.
 - Menüeinträge verweisen im MVP auf das aktuelle Rezept: Änderungen gelten auch für bestehende Pläne und markieren betroffene Einkaufslisten sichtbar als veraltet. Zeitpunkt der letzten Generierung anzeigen; Einfrieren und Versionierung sind später vorgesehen.
 - Einkaufsliste pro Menüplan eindeutig speichern. Bei Neugenerierung berechnete und erhaltene manuelle Mengen getrennt anzeigen und Overrides markieren. Entfernte Overrides vor dem Verwerfen anzeigen und explizit bestätigen lassen; Abbruch ändert nichts. Die bestätigte Vorschau transaktional erneut prüfen und bei zwischenzeitlichen Änderungen einen Konflikt melden statt unbemerkt zu überschreiben.
+- Änderungen an Rezepten und Menüzuweisungen müssen die beim Öffnen geladene Revision angeben. Eine veraltete Fassung darf neuere Änderungen nicht überschreiben oder löschen.
 
 ### Beispiel Route
 ```python

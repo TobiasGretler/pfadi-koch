@@ -40,13 +40,15 @@ async def test_recipe_detail_and_mutations_require_ownership(client):
     path = f"{RECIPES}/{own['id']}"
     assert (await client.get(path, headers=OWNER)).json() == own
 
-    for method, fields in (("GET", {}), ("PATCH", {"json": {"title": "Pesto"}}), ("DELETE", {})):
+    patch = {"json": {"title": "Pesto"}, "params": {"expected_updated_at": own["updated_at"]}}
+    for method, fields in (("GET", {}), ("PATCH", patch), ("DELETE", {})):
         assert (await client.request(method, path, **fields)).status_code == 401
         assert (await client.request(method, path, headers=OTHER, **fields)).status_code == 404
 
     bad_link = await client.patch(
         path,
         headers=OWNER,
+        params={"expected_updated_at": own["updated_at"]},
         json={
             "title": "Pesto",
             "ingredients": [
@@ -79,6 +81,7 @@ async def test_patch_all_fields_replaces_ingredients_and_preserves_omitted_field
     result = await client.patch(
         path,
         headers=OWNER,
+        params={"expected_updated_at": recipe["updated_at"]},
         json={
             **payload,
             "ingredients": [
@@ -96,7 +99,12 @@ async def test_patch_all_fields_replaces_ingredients_and_preserves_omitted_field
     ]
     assert updated["ingredients"][0]["ingredient_id"] == ingredient_id
 
-    revised = await client.patch(path, headers=OWNER, json={"instructions": None, "allergens": []})
+    revised = await client.patch(
+        path,
+        headers=OWNER,
+        params={"expected_updated_at": updated["updated_at"]},
+        json={"instructions": None, "allergens": []},
+    )
     assert revised.status_code == 200, revised.text
     unchanged = set(updated) - {"instructions", "allergens", "updated_at"}
     response_data = revised.json()
@@ -109,6 +117,7 @@ async def test_patch_all_fields_replaces_ingredients_and_preserves_omitted_field
     reduced = await client.patch(
         path,
         headers=OWNER,
+        params={"expected_updated_at": response_data["updated_at"]},
         json={"ingredients": [{"ingredient_id": ingredient_id, "amount": "600", "unit": "g"}]},
     )
     assert reduced.status_code == 200, reduced.text
@@ -131,8 +140,75 @@ async def test_patch_all_fields_replaces_ingredients_and_preserves_omitted_field
 async def test_invalid_recipe_patch(client, patch):
     recipe = await create_recipe(client)
     path = f"{RECIPES}/{recipe['id']}"
-    assert (await client.patch(path, headers=OWNER, json=patch)).status_code == 422
+    response = await client.patch(
+        path, headers=OWNER, params={"expected_updated_at": recipe["updated_at"]}, json=patch
+    )
+    assert response.status_code == 422
     assert (await client.get(path, headers=OWNER)).json() == recipe
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "params",
+    [{}, {"expected_updated_at": "invalid"}, {"expected_updated_at": "2026-01-01T10:00:00"}],
+)
+async def test_recipe_patch_requires_timestamp_with_timezone(client, params):
+    recipe = await create_recipe(client)
+    path = f"{RECIPES}/{recipe['id']}"
+    response = await client.patch(path, headers=OWNER, params=params, json={"title": "Pesto"})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", "expected_updated_at"]
+    assert (await client.get(path, headers=OWNER)).json() == recipe
+
+
+@pytest.mark.asyncio
+async def test_stale_edit_cannot_restore_removed_ingredient_or_overwrite_recipe(client, db):
+    original = await create_recipe(
+        client,
+        ingredients=[
+            {"name": "Teigwaren", "amount": "500", "unit": "g"},
+            {"name": "Basilikum", "amount": "1", "unit": "Bund"},
+        ],
+    )
+    pasta, basil = original["ingredients"]
+    path = f"{RECIPES}/{original['id']}"
+    version = {"expected_updated_at": original["updated_at"]}
+
+    first = await client.patch(
+        path,
+        headers=OWNER,
+        params=version,
+        json={
+            "title": "Pasta ohne Basilikum",
+            "ingredients": [
+                {"ingredient_id": pasta["ingredient_id"], "amount": "750", "unit": "g"}
+            ],
+        },
+    )
+    assert first.status_code == 200, first.text
+    current = first.json()
+
+    # Make the stale draft refer to an ingredient that no longer exists in the catalogue.
+    await db.execute(text("DELETE FROM ingredients WHERE id = :id"), {"id": basil["ingredient_id"]})
+    await db.commit()
+
+    second = await client.patch(
+        path,
+        headers=OWNER,
+        params=version,
+        json={
+            "title": "Pasta mit Basilikum",
+            "ingredients": [
+                {"ingredient_id": pasta["ingredient_id"], "amount": "500", "unit": "g"},
+                {"ingredient_id": basil["ingredient_id"], "amount": "2", "unit": "Bund"},
+            ],
+        },
+    )
+    assert second.status_code == 409, second.text
+    detail = second.json()["detail"]
+    assert detail["code"] == "recipe_changed"
+    assert detail["message"]
+    assert (await client.get(path, headers=OWNER)).json() == current
 
 
 @pytest.mark.asyncio
@@ -181,12 +257,14 @@ async def test_patch_marks_only_linked_shopping_lists_stale_and_delete_requires_
     duplicate = await client.patch(
         path,
         headers=OWNER,
+        params={"expected_updated_at": recipe["updated_at"]},
         json={
             "title": "Nicht speichern",
             "ingredients": [{"name": "Teigwaren", "amount": "600", "unit": "g"}],
         },
     )
     assert duplicate.status_code == 409
+    assert "Zutat existiert bereits" in duplicate.json()["detail"]
     assert (await client.get(path, headers=OWNER)).json() == recipe
 
     ingredient_id = recipe["ingredients"][0]["ingredient_id"]
@@ -194,9 +272,11 @@ async def test_patch_marks_only_linked_shopping_lists_stale_and_delete_requires_
         response = await client.patch(
             path,
             headers=OWNER,
+            params={"expected_updated_at": recipe["updated_at"]},
             json={"ingredients": [{"ingredient_id": ingredient_id, "amount": amount, "unit": "g"}]},
         )
         assert response.status_code == 200, response.text
+        recipe = response.json()
         rows = await db.execute(
             text("SELECT is_stale, generated_at FROM shopping_lists ORDER BY id")
         )

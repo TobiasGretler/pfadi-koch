@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Field, Select } from '@/components/ui/controls'
 import { Input } from '@/components/ui/input'
-import { useChangeMenuSlot, useCreateMenu } from '../hooks/camp-menu'
+import { isMenuRevisionConflict, useChangeMenuSlot, useCreateMenu } from '../hooks/camp-menu'
 import { useCampMenu, useCamps, useRecipes } from '../hooks/resources'
 import { campDates, people } from '../lib/format'
 import { useToast } from '../lib/toast'
@@ -17,6 +17,10 @@ type Schemas = components['schemas']
 type Camp = Schemas['CampResponse']
 type Entry = Schemas['MenuEntryResponse']
 type Assignment = Schemas['MenuEntryUpdate']
+type Slot = Pick<Entry, 'day' | 'meal_type'>
+type Selection = Slot & {
+  edit: { revision: string; dateLabel: string } | null
+}
 
 const calendarDate = new Intl.DateTimeFormat('de-CH', { dateStyle: 'full', timeZone: 'UTC' })
 const dayMilliseconds = 86_400_000
@@ -40,14 +44,15 @@ export function MenuIndexPage() {
       ) : isError ? (
         <p role="alert">Lager konnten nicht geladen werden.</p>
       ) : data?.length ? (
-        <ul className="grid gap-3">
+        <ul className="divide-y border-y">
           {data.map((camp) => (
             <li key={camp.id}>
               <Link
-                className="block rounded-xl border bg-white p-5 text-forest hover:underline"
+                className="w-full flex-wrap gap-x-3 py-2 text-forest hover:underline"
                 to={`/camps/${camp.id}/menu`}
               >
-                <span className="font-semibold">{camp.name}</span> · {campDates(camp)}
+                <span className="font-semibold">{camp.name}</span>
+                <span className="text-sm text-stone-600">{campDates(camp)}</span>
               </Link>
             </li>
           ))}
@@ -66,11 +71,11 @@ export function MenuIndexPage() {
 
 export function MenuPage() {
   const { id = '' } = useParams()
-  const { data, isLoading, isError } = useCampMenu(id)
+  const { data, isLoading, isFetching, refetch } = useCampMenu(id)
   const create = useCreateMenu(id)
   const toast = useToast()
   if (isLoading) return <p role="status">Lager und Menüplan werden geladen …</p>
-  if (isError || !data)
+  if (!data)
     return (
       <div>
         <h1 className="text-2xl font-bold">Menüplan nicht verfügbar</h1>
@@ -95,7 +100,14 @@ export function MenuPage() {
           <Button asChild variant="outline" className="mt-4">
             <Link to={`/shopping-lists?camp=${camp.id}`}>Einkaufsliste öffnen</Link>
           </Button>
-          <MenuCalendar key={plan.id} campId={id} camp={camp} plan={plan} />
+          <MenuCalendar
+            key={plan.id}
+            campId={id}
+            camp={camp}
+            plan={plan}
+            refreshing={isFetching}
+            reload={() => void refetch()}
+          />
         </>
       ) : (
         <div className="mt-8 rounded-xl border bg-white p-6">
@@ -116,34 +128,62 @@ export function MenuPage() {
   )
 }
 
+function RecipeLink({ entry }: { entry: Entry }) {
+  return (
+    <Link
+      to={`/recipes/${entry.recipe_id}`}
+      className="text-forest underline [overflow-wrap:anywhere]"
+    >
+      {entry.recipe_title}
+    </Link>
+  )
+}
+
 function MenuCalendar({
   campId,
   camp,
   plan,
+  refreshing,
+  reload,
 }: {
   campId: string
   camp: Camp
   plan: Schemas['MenuPlanResponse']
+  refreshing: boolean
+  reload: () => void
 }) {
-  const [singleDay, setSingleDay] = useState(false)
+  const [singleDay, setSingleDay] = useState(
+    () =>
+      typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches,
+  )
   const [selectedDay, setSelectedDay] = useState(1)
   const [dateDraft, setDateDraft] = useState<string | null>(null)
-  const [activeSlot, setActiveSlot] = useState<
-    (Pick<Entry, 'day' | 'meal_type'> & { editing: boolean }) | null
-  >(null)
-  const editing = activeSlot?.editing ? activeSlot : null
+  const [activeSlot, setActiveSlot] = useState<Selection | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [navigationBlocked, setNavigationBlocked] = useState(false)
+  const edit = activeSlot?.edit
   const slotButton = useRef<HTMLButtonElement>(null)
+  const dayHeading = useRef<HTMLHeadingElement>(null)
+  const focusDay = useRef(false)
+  useLayoutEffect(() => {
+    if (singleDay && focusDay.current) {
+      dayHeading.current?.focus()
+      focusDay.current = false
+    }
+  }, [singleDay])
   const change = useChangeMenuSlot(campId)
   const toast = useToast()
   useLayoutEffect(() => {
-    if (activeSlot && !activeSlot.editing && !change.isPending) {
-      slotButton.current?.focus()
+    if (activeSlot && !activeSlot.edit && !change.isPending) {
+      const target = slotButton.current ?? dayHeading.current
+      target?.focus()
     }
   }, [activeSlot, change.isPending])
   // Parsing ISO date-only strings gives midnight UTC, so local DST cannot shift the day index.
   const start = Date.parse(camp.start_date)
   const dayCount = (Date.parse(camp.end_date) - start) / dayMilliseconds + 1
-  const activeDay = Math.min(selectedDay, dayCount)
+  // Keep an open editor visible if a refresh shortens the camp past its day.
+  const activeDay = edit && activeSlot ? activeSlot.day : Math.min(selectedDay, dayCount)
   const firstDay = singleDay
     ? activeDay
     : Math.floor((activeDay - 1) / daysPerPage) * daysPerPage + 1
@@ -161,23 +201,36 @@ function MenuCalendar({
     () => new Map(plan.entries.map((entry) => [`${entry.day}:${entry.meal_type}`, entry])),
     [plan.entries],
   )
-  function jumpTo(day: number) {
-    setSelectedDay(day)
-    setActiveSlot(null)
+  function navigate(action: () => void) {
+    if (dirty) {
+      setNavigationBlocked(true)
+      return
+    }
+    finishEditing(null)
+    action()
   }
-  function closeEditor(day: number, meal_type: Entry['meal_type']) {
-    setActiveSlot({ day, meal_type, editing: false })
+  function jumpTo(day: number) {
+    if (day === activeDay) return
+    navigate(() => setSelectedDay(day))
+  }
+  function finishEditing(slot: Selection | null) {
+    change.reset()
+    setDirty(false)
+    setNavigationBlocked(false)
+    setActiveSlot(slot)
   }
   return (
     <div className="mt-8">
-      <h2 className="text-xl font-bold">{plan.name}</h2>
+      <h2 className={plan.name === 'Menüplan' ? 'sr-only' : 'text-xl font-bold'}>{plan.name}</h2>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"
           variant={singleDay ? 'outline' : 'default'}
           aria-pressed={!singleDay}
           disabled={change.isPending}
-          onClick={() => setSingleDay(false)}
+          onClick={() => {
+            if (singleDay) navigate(() => setSingleDay(false))
+          }}
         >
           Gesamtansicht
         </Button>
@@ -186,16 +239,13 @@ function MenuCalendar({
           variant={singleDay ? 'default' : 'outline'}
           aria-pressed={singleDay}
           disabled={change.isPending}
-          onClick={() => {
-            if (editing) setSelectedDay(editing.day)
-            setSingleDay(true)
-          }}
+          onClick={() => setSingleDay(true)}
         >
           Tagesansicht
         </Button>
       </div>
       {singleDay ? (
-        <div className="mt-4 max-w-sm">
+        <nav aria-label="Lagertag wechseln" className="mt-4 flex flex-wrap items-end gap-2">
           <Field label="Lagertag">
             <Input
               type="date"
@@ -216,7 +266,25 @@ function MenuCalendar({
               onBlur={() => setDateDraft(null)}
             />
           </Field>
-        </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={activeDay <= 1 || change.isPending}
+              onClick={() => jumpTo(Math.min(activeDay - 1, dayCount))}
+            >
+              Vorheriger Tag
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={activeDay >= dayCount || change.isPending}
+              onClick={() => jumpTo(activeDay + 1)}
+            >
+              Nächster Tag
+            </Button>
+          </div>
+        </nav>
       ) : dayCount > daysPerPage ? (
         <nav aria-label="Lagertage im Menüplan" className="mt-4 flex flex-wrap items-center gap-3">
           <Button
@@ -240,72 +308,163 @@ function MenuCalendar({
           </Button>
         </nav>
       ) : null}
-      <div className="mt-5 grid gap-5">
+      <div className="mt-5 divide-y border-y">
         {days.map(({ day, iso, label }) => (
-          <section
-            key={day}
-            aria-labelledby={`menu-day-${day}`}
-            className="rounded-xl border bg-white p-5"
-          >
-            <h3 id={`menu-day-${day}`} className="text-lg font-semibold">
-              Tag {day} · <time dateTime={iso}>{label}</time>
-            </h3>
-            <ul className="mt-3 divide-y">
-              {mealTypes.map((meal_type) => {
-                const entry = entries.get(`${day}:${meal_type}`)
-                const isActiveSlot = activeSlot?.day === day && activeSlot.meal_type === meal_type
-                const isEditing = isActiveSlot && activeSlot.editing
-                const meal = mealLabels[meal_type]
-                return (
-                  <li key={meal_type} className="py-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h4 className="font-semibold">{meal}</h4>
-                        {entry ? (
-                          <p className="mt-1 text-sm text-stone-700">
-                            <span>{entry.recipe_title}</span> ·{' '}
-                            <span>{people(entry.headcount)}</span>
-                          </p>
-                        ) : (
-                          <p className="mt-1 text-sm text-stone-500">Nicht geplant</p>
+          <section key={day} aria-labelledby={`menu-day-${day}`} className="py-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-4">
+              <h3
+                id={`menu-day-${day}`}
+                ref={singleDay ? dayHeading : undefined}
+                tabIndex={singleDay ? -1 : undefined}
+                className="text-lg font-semibold"
+              >
+                Tag {day} · <time dateTime={iso}>{label}</time>
+              </h3>
+              {!singleDay && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label={`Tag öffnen: ${label}`}
+                  onClick={() => {
+                    setSelectedDay(day)
+                    focusDay.current = true
+                    setSingleDay(true)
+                  }}
+                >
+                  Tag öffnen
+                </Button>
+              )}
+            </div>
+            {!singleDay ? (
+              <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 text-sm sm:grid-cols-5">
+                {mealTypes.map((meal) => {
+                  const entry = entries.get(`${day}:${meal}`)
+                  return (
+                    <div key={meal} className="contents sm:block">
+                      <dt className="font-medium">{mealLabels[meal]}</dt>
+                      <dd className="text-stone-600">
+                        {entry ? <RecipeLink entry={entry} /> : '—'}
+                      </dd>
+                    </div>
+                  )
+                })}
+              </dl>
+            ) : (
+              <ul className="mt-2 divide-y">
+                {mealTypes.map((meal_type) => {
+                  const entry = entries.get(`${day}:${meal_type}`)
+                  const isActiveSlot = activeSlot?.day === day && activeSlot.meal_type === meal_type
+                  const currentEdit = isActiveSlot ? edit : null
+                  const meal = mealLabels[meal_type]
+                  const removedDay = day > dayCount
+                  const newerRevision = !!currentEdit && currentEdit.revision !== plan.updated_at
+                  const conflict =
+                    !change.isPending && (newerRevision || isMenuRevisionConflict(change.error))
+                  return (
+                    <li key={meal_type} className="py-1">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3">
+                        <div className="min-w-0 py-1 sm:grid sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center sm:gap-x-3">
+                          <h4 className="font-semibold">{meal}</h4>
+                          {entry ? (
+                            <p className="text-sm text-stone-700">
+                              <RecipeLink entry={entry} /> · <span>{people(entry.headcount)}</span>
+                            </p>
+                          ) : (
+                            <p className="text-sm text-stone-500">Nicht geplant</p>
+                          )}
+                        </div>
+                        {!currentEdit && !removedDay && (
+                          <Button
+                            ref={isActiveSlot ? slotButton : undefined}
+                            type="button"
+                            variant="outline"
+                            disabled={change.isPending}
+                            onClick={() =>
+                              navigate(() =>
+                                setActiveSlot({
+                                  day,
+                                  meal_type,
+                                  edit: { revision: plan.updated_at, dateLabel: label },
+                                }),
+                              )
+                            }
+                          >
+                            {meal} {entry ? 'bearbeiten' : 'planen'}
+                          </Button>
                         )}
                       </div>
-                      {!isEditing && (
-                        <Button
-                          ref={isActiveSlot ? slotButton : undefined}
-                          type="button"
-                          variant="outline"
-                          disabled={change.isPending}
-                          onClick={() => setActiveSlot({ day, meal_type, editing: true })}
-                        >
-                          {meal} {entry ? 'bearbeiten' : 'planen'}
-                        </Button>
-                      )}
-                    </div>
-                    {isEditing && (
-                      <SlotEditor
-                        mealType={meal_type}
-                        entry={entry}
-                        headcount={camp.headcount}
-                        busy={change.isPending}
-                        onCancel={() => closeEditor(day, meal_type)}
-                        onChange={(assignment) =>
-                          change.mutate(
-                            { day, meal_type, assignment },
-                            {
-                              onSuccess: () => {
-                                closeEditor(day, meal_type)
-                                toast(assignment ? 'Zuweisung gespeichert.' : 'Zuweisung entfernt.')
+                      {currentEdit && (
+                        <SlotEditor
+                          key={meal_type}
+                          mealType={meal_type}
+                          entry={entry}
+                          headcount={camp.headcount}
+                          busy={change.isPending}
+                          onDirtyChange={setDirty}
+                          navigationBlocked={dirty && navigationBlocked}
+                          review={
+                            removedDay ? (
+                              <p role="alert" className="text-sm">
+                                Dieser Tag liegt nicht mehr im Lagerzeitraum. Die Zuweisung kann
+                                hier nicht gespeichert werden.
+                              </p>
+                            ) : conflict ? (
+                              <div className="grid justify-items-start gap-1">
+                                <p role="alert" className="text-sm">
+                                  Der Menüplan hat sich geändert. Prüfe den aktuellen Stand oben.
+                                  {currentEdit.dateLabel !== label &&
+                                    ` Der Entwurf war für ${currentEdit.dateLabel}.`}
+                                </p>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  disabled={change.isPending || refreshing}
+                                  onClick={() => {
+                                    if (!newerRevision) {
+                                      reload()
+                                      return
+                                    }
+                                    change.reset()
+                                    setActiveSlot({
+                                      day,
+                                      meal_type,
+                                      edit: { revision: plan.updated_at, dateLabel: label },
+                                    })
+                                  }}
+                                >
+                                  {newerRevision
+                                    ? 'Aktuellen Stand übernehmen'
+                                    : 'Menüplan neu laden'}
+                                </Button>
+                              </div>
+                            ) : null
+                          }
+                          onCancel={() => finishEditing({ day, meal_type, edit: null })}
+                          onChange={(assignment) =>
+                            change.mutate(
+                              {
+                                day,
+                                meal_type,
+                                assignment,
+                                expected_updated_at: currentEdit.revision,
                               },
-                            },
-                          )
-                        }
-                      />
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
+                              {
+                                onSuccess: () => {
+                                  finishEditing({ day, meal_type, edit: null })
+                                  toast(
+                                    assignment ? 'Zuweisung gespeichert.' : 'Zuweisung entfernt.',
+                                  )
+                                },
+                              },
+                            )
+                          }
+                        />
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </section>
         ))}
       </div>
@@ -318,6 +477,9 @@ function SlotEditor({
   entry,
   headcount,
   busy,
+  review,
+  navigationBlocked,
+  onDirtyChange,
   onCancel,
   onChange,
 }: {
@@ -325,24 +487,34 @@ function SlotEditor({
   entry?: Entry
   headcount: number
   busy: boolean
+  review: ReactElement | null
+  navigationBlocked: boolean
+  onDirtyChange: (dirty: boolean) => void
   onCancel: () => void
   onChange: (assignment: Assignment | null) => void
 }) {
   const { data: recipes, isLoading, isError } = useRecipes()
   const cancelButton = useRef<HTMLButtonElement>(null)
+  const navigationNotice = useRef<HTMLParagraphElement>(null)
   const focusedOnOpen = useRef(false)
   const {
     register,
     handleSubmit,
     setFocus,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<Assignment>({
     resolver: zodResolver(assignmentSchema),
     defaultValues: { recipe_id: entry?.recipe_id ?? 0, headcount: entry?.headcount ?? headcount },
   })
+  useLayoutEffect(() => {
+    onDirtyChange(isDirty)
+  }, [isDirty, onDirtyChange])
+  useLayoutEffect(() => {
+    if (navigationBlocked) navigationNotice.current?.focus()
+  }, [navigationBlocked])
   const matching: ReactElement[] = []
   const others: ReactElement[] = []
-  if (!isError && recipes) {
+  if (recipes) {
     for (const recipe of recipes) {
       const sameMealType = recipe.meal_type === mealType
       const group = sameMealType ? matching : others
@@ -369,18 +541,24 @@ function SlotEditor({
 
   return (
     <form
-      className="mt-3 rounded-lg bg-stone-50 p-4"
-      onSubmit={handleSubmit((assignment) => onChange(assignment))}
+      className="my-2 border-l-2 border-forest bg-stone-50 p-3"
+      onSubmit={handleSubmit((assignment) => {
+        if (!busy && !review) onChange(assignment)
+      })}
       noValidate
     >
+      {review}
       {isLoading ? (
         <p role="status">Rezepte werden geladen …</p>
-      ) : isError ? (
+      ) : isError && !recipes ? (
         <p role="alert">Rezepte konnten nicht geladen werden.</p>
       ) : canAssign ? (
         <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
           <Field label="Rezept" error={errors.recipe_id?.message}>
-            <Select aria-invalid={!!errors.recipe_id} {...register('recipe_id')}>
+            <Select
+              aria-invalid={!!errors.recipe_id}
+              {...register('recipe_id', { setValueAs: Number })}
+            >
               <option value="0">Rezept auswählen</option>
               {matching.length > 0 && (
                 <optgroup label={`Für ${mealLabels[mealType]}`}>{matching}</optgroup>
@@ -394,7 +572,7 @@ function SlotEditor({
               min="1"
               step="1"
               aria-invalid={!!errors.headcount}
-              {...register('headcount')}
+              {...register('headcount', { setValueAs: Number })}
             />
           </Field>
         </fieldset>
@@ -406,15 +584,15 @@ function SlotEditor({
           </Link>
         </p>
       )}
-      <div className="mt-4 flex flex-wrap gap-2">
+      {navigationBlocked && (
+        <p ref={navigationNotice} tabIndex={-1} role="status" className="mt-2 text-sm font-medium">
+          Speichere die Zuweisung oder brich die Bearbeitung ab, bevor du wechselst.
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
         {canAssign && (
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || !!review}>
             Zuweisung speichern
-          </Button>
-        )}
-        {entry && (
-          <Button type="button" variant="outline" disabled={busy} onClick={() => onChange(null)}>
-            Zuweisung entfernen
           </Button>
         )}
         <Button ref={cancelButton} type="button" variant="ghost" disabled={busy} onClick={onCancel}>
@@ -422,6 +600,22 @@ function SlotEditor({
         </Button>
         {busy && <span role="status">Änderung wird gespeichert …</span>}
       </div>
+      {entry && !review && (
+        <details className="mt-2 border-t">
+          <summary className="cursor-pointer content-center py-2 text-sm font-medium">
+            Zuweisung entfernen …
+          </summary>
+          <Button
+            type="button"
+            variant="outline"
+            className="text-red-700"
+            disabled={busy}
+            onClick={() => onChange(null)}
+          >
+            Zuweisung entfernen
+          </Button>
+        </details>
+      )}
     </form>
   )
 }
