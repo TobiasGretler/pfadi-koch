@@ -1,11 +1,28 @@
-from datetime import UTC, datetime
+import asyncio
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
-from examples import CAMP, OTHER, OWNER
+from examples import CAMP, OTHER, OWNER, RECIPE
+from fastapi import HTTPException
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
-from app.models import Ingredient, MenuPlan, ShoppingItem, ShoppingList
+from app.models import (
+    Camp,
+    Ingredient,
+    MenuEntry,
+    MenuPlan,
+    Recipe,
+    RecipeIngredient,
+    ShoppingItem,
+    ShoppingList,
+    User,
+)
+from app.schemas.shopping_list import ShoppingListGenerate
+from app.services import shopping_list_service, user_service
 
 
 @pytest.mark.asyncio
@@ -96,3 +113,224 @@ async def test_shopping_lists_are_authenticated_and_owner_scoped(client, db):
             "amount_override": None,
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_generation_preserves_only_matching_overrides_and_rejects_obsolete_previews(client):
+    owner = {"Authorization": "Bearer owner"}
+    other = {"Authorization": "Bearer other"}
+    root = "/api/v1"
+    shopping = f"{root}/shopping-lists"
+    camp = (await client.post(f"{root}/camps", headers=owner, json=CAMP)).json()
+    camp_path = f"{root}/camps/{camp['id']}"
+    preview_path = f"{shopping}/camps/{camp['id']}/preview"
+    generate_path = f"{shopping}/camps/{camp['id']}/generate"
+    assert (await client.get(preview_path)).status_code == 401
+    assert (await client.post(generate_path, headers=owner, json={})).status_code == 404
+    assert (await client.post(f"{camp_path}/menu", headers=owner)).status_code == 200
+    recipe_path = f"{root}/recipes"
+    recipe_response = await client.post(recipe_path, headers=owner, json=RECIPE)
+    assert recipe_response.status_code == 201
+    recipe = recipe_response.json()
+    ingredient = recipe["ingredients"][0]["ingredient_id"]
+    recipe_path = f"{recipe_path}/{recipe['id']}"
+    slot = f"{camp_path}/menu/entries/1/lunch"
+    assignment = {"recipe_id": recipe["id"], "headcount": 8}
+    assert (await client.patch(slot, headers=owner, json=assignment)).status_code == 200
+
+    async def get_saved():
+        response = await client.get(shopping, headers=owner)
+        assert response.status_code == 200
+        return response.json()[0]
+
+    async def preview():
+        response = await client.get(preview_path, headers=owner)
+        assert response.status_code == 200
+        return response.json()
+
+    assert (await client.get(preview_path, headers=other)).status_code == 404
+    assert (await client.post(generate_path, headers=other, json={})).status_code == 404
+    first = await preview()
+    assert first == await preview()
+    assert first["items"][0]["amount"] == "1000"
+    generated = await client.post(generate_path, headers=owner)
+    assert generated.status_code == 200
+    original = generated.json()
+    base_item = f"{shopping}/{original['id']}/items/{ingredient}"
+    item_path = f"{base_item}/g"
+    assert (
+        await client.patch(item_path, headers=other, json={"amount_override": "0"})
+    ).status_code == 404
+    assert (await client.patch(item_path, json={"amount_override": "0"})).status_code == 401
+    assert (
+        await client.patch(item_path, headers=owner, json={"amount_override": "0.00000000000001"})
+    ).status_code == 422
+    patch = await client.patch(item_path, headers=owner, json={"amount_override": "0"})
+    assert patch.status_code == 200
+    assert patch.json()["amount_override"] == "0"
+
+    before_menu_edit = await preview()
+    assert (
+        await client.patch(slot, headers=owner, json={**assignment, "headcount": 12})
+    ).status_code == 200
+    assert (
+        await client.post(
+            generate_path, headers=owner, json={"revision": before_menu_edit["revision"]}
+        )
+    ).status_code == 409
+    staged = await preview()
+    assert (await get_saved())["is_stale"]
+    assert staged["items"][0]["amount"] == "1500"
+    assert staged["items"][0]["amount_override"] == "0"
+    assert staged["removed_overrides"] == []
+
+    # The raw recipe amount and unit change even though normalization gives the same total.
+    new_ingredients = [
+        {"ingredient_id": ingredient, "amount": "0.5", "unit": "kg"},
+        {"ingredient_id": ingredient, "amount": "1", "unit": "Dose"},
+    ]
+    assert (
+        await client.patch(recipe_path, headers=owner, json={"ingredients": new_ingredients[:1]})
+    ).status_code == 200
+    stored = await get_saved()
+    assert stored["generated_at"] == original["generated_at"]
+    assert (
+        await client.post(generate_path, headers=owner, json={"revision": staged["revision"]})
+    ).status_code == 409
+    assert (await client.post(generate_path, headers=owner, json={})).status_code == 409
+    assert await get_saved() == stored
+
+    assert (
+        await client.patch(recipe_path, headers=owner, json={"ingredients": new_ingredients})
+    ).status_code == 200
+    current = await preview()
+    saved = await client.post(generate_path, headers=owner, json={"revision": current["revision"]})
+    assert saved.status_code == 200
+    assert not saved.json()["is_stale"]
+    assert {
+        item["unit"]: (item["amount"], item["amount_override"]) for item in saved.json()["items"]
+    } == {"g": ("1500", "0"), "Dose": ("3", None)}
+
+    assert (
+        await client.patch(recipe_path, headers=owner, json={"ingredients": new_ingredients[1:]})
+    ).status_code == 200
+    staged = await preview()
+    assert [(item["unit"], item["amount_override"]) for item in staged["removed_overrides"]] == [
+        ("g", "0")
+    ]
+    stored = await get_saved()
+    assert (
+        await client.post(generate_path, headers=owner, json={"revision": staged["revision"]})
+    ).status_code == 409
+    assert await get_saved() == stored
+
+    saved = await client.post(
+        generate_path,
+        headers=owner,
+        json={"revision": staged["revision"], "confirm_removals": True},
+    )
+    assert saved.status_code == 200
+    assert [item["unit"] for item in saved.json()["items"]] == ["Dose"]
+    assert (
+        await client.patch(item_path, headers=owner, json={"amount_override": None})
+    ).status_code == 404
+    dose_path = f"{base_item}/Dose"
+    assert (
+        await client.patch(dose_path, headers=owner, json={"amount_override": "1.0000000000001"})
+    ).json()["amount_override"] == "1.0000000000001"
+    assert (await client.patch(dose_path, headers=owner, json={"amount_override": None})).json()[
+        "amount_override"
+    ] is None
+
+
+@pytest.mark.asyncio
+async def test_generation_reads_latest_override_after_acquiring_the_owner_lock(
+    database_url, monkeypatch
+):
+    owner = uuid4()
+    engine = create_async_engine(database_url, poolclass=NullPool)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with sessions.begin() as db:
+            db.add(User(id=owner))
+            await db.flush()
+            camp = Camp(
+                user_id=owner,
+                name="Paralleltest",
+                start_date=date(2026, 7, 1),
+                end_date=date(2026, 7, 2),
+                headcount=1,
+            )
+            ingredient = Ingredient(user_id=owner, name="Mehl", unit_default="g")
+            recipe = Recipe(user_id=owner, title="Brot", base_servings=1, meal_type="lunch")
+            db.add_all([camp, ingredient, recipe])
+            await db.flush()
+            plan = MenuPlan(camp_id=camp.id)
+            db.add_all(
+                [
+                    plan,
+                    RecipeIngredient(
+                        recipe_id=recipe.id, ingredient_id=ingredient.id, amount=100, unit="g"
+                    ),
+                ]
+            )
+            await db.flush()
+            db.add(
+                MenuEntry(
+                    menu_plan_id=plan.id, recipe_id=recipe.id, day=1, meal_type="lunch", headcount=1
+                )
+            )
+
+        async with sessions() as db:
+            generated = await shopping_list_service.generate(
+                db, camp.id, owner, ShoppingListGenerate()
+            )
+        async with sessions() as db:
+            preview = await shopping_list_service.preview(db, camp.id, owner)
+
+        locking = asyncio.Event()
+        real_lock = user_service.lock_user
+
+        async def observe_lock(db, user_id):
+            locking.set()
+            await real_lock(db, user_id)
+
+        monkeypatch.setattr(user_service, "lock_user", observe_lock)
+
+        async def generate():
+            async with sessions() as db:
+                return await shopping_list_service.generate(
+                    db, camp.id, owner, ShoppingListGenerate(revision=preview.revision)
+                )
+
+        async with sessions() as writer:
+            await real_lock(writer, owner)
+            item = await writer.scalar(
+                select(ShoppingItem).where(ShoppingItem.shopping_list_id == generated.id)
+            )
+            assert item is not None
+            item.amount_override = Decimal("125")
+            await writer.flush()
+            async with asyncio.TaskGroup() as tasks:
+                pending = tasks.create_task(_capture_conflict(generate))
+                await asyncio.wait_for(locking.wait(), timeout=3)
+                await writer.commit()
+
+        assert pending.result() == 409
+        async with sessions() as db:
+            stored = (await shopping_list_service.get_all(db, owner))[0]
+            assert stored.generated_at == generated.generated_at
+            assert stored.items[0].amount_override == Decimal("125")
+    finally:
+        async with sessions.begin() as db:
+            # Recipe and ingredient links use RESTRICT, so remove the camp and recipe first.
+            await db.execute(delete(Camp).where(Camp.user_id == owner))
+            await db.execute(delete(Recipe).where(Recipe.user_id == owner))
+            await db.execute(delete(User).where(User.id == owner))
+        await engine.dispose()
+
+
+async def _capture_conflict(generate):
+    with pytest.raises(HTTPException) as error:
+        await generate()
+    return error.value.status_code
