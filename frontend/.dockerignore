@@ -1,0 +1,7 @@
+node_modules
+.pnpm-store
+dist
+.env*
+playwright-report
+test-results
+coverage

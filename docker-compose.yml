@@ -1,0 +1,55 @@
+x-postgres: &postgres
+  POSTGRES_DB: ${POSTGRES_DB:-pfadikoch}
+  POSTGRES_USER: ${POSTGRES_USER:-pfadikoch}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment: *postgres
+    ports: ['127.0.0.1:5432:5432']
+    volumes: ['postgres_data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  backend:
+    build: ./backend
+    volumes:
+      - ./backend/app:/app/app:ro
+      - ./backend/alembic:/app/alembic:ro
+    environment:
+      <<: *postgres
+      POSTGRES_HOST: db
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+    ports: ['127.0.0.1:8000:8000']
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health")']
+      interval: 3s
+      retries: 20
+  frontend:
+    build: ./frontend
+    volumes:
+      - ./frontend/src:/app/src:ro
+      - ./frontend/index.html:/app/index.html:ro
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8000}
+      VITE_OPERATOR_NAME: ${VITE_OPERATOR_NAME:-}
+      VITE_OPERATOR_ADDRESS: ${VITE_OPERATOR_ADDRESS:-}
+      VITE_OPERATOR_EMAIL: ${VITE_OPERATOR_EMAIL:-}
+      VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:-${SUPABASE_URL:-}}
+      VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY:-${SUPABASE_ANON_KEY:-}}
+    ports: ['127.0.0.1:5173:5173']
+    depends_on:
+      backend: {condition: service_healthy}
+    healthcheck:
+      test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:5173/").then(r=>process.exit(r.ok?0:1))']
+      interval: 3s
+      retries: 20
+volumes:
+  postgres_data:
