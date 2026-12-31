@@ -12,5 +12,6 @@ CMD ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.
 
 FROM base AS production
 ENV PYTHONUNBUFFERED=1
+RUN chmod -R a+rX /app
 USER 10001:10001
 CMD ["sh", "-ec", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\""]
