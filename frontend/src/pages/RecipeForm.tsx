@@ -1,13 +1,15 @@
 import { useFieldArray, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { mealLabels, mealTypes, recipeSchema, units } from '../lib/validation'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useCreateRecipe } from '../hooks/resources'
-import type { CatalogIngredient } from '../lib/contracts'
+import { recipeErrorStatus, useRecipe, useUpdateRecipe } from '../hooks/recipes'
+import type { CatalogIngredient, Recipe, RecipeInput } from '../lib/contracts'
 import { IngredientPicker } from '@/components/IngredientPicker'
 import { useToast } from '../lib/toast'
+import { changedFields } from '../lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -18,7 +20,51 @@ function newIngredient() {
   return { name: '', amount: '1', unit: 'g' as const, category: '' }
 }
 export function RecipeForm() {
-  const [names, setNames] = useState<Record<number, string>>({})
+  const create = useCreateRecipe()
+  return <RecipeEditor save={(data) => create.mutateAsync(data)} pending={create.isPending} />
+}
+
+export function RecipeEditPage() {
+  const { id = '' } = useParams()
+  const recipe = useRecipe(id)
+  const update = useUpdateRecipe(id)
+  if (recipe.data) {
+    return (
+      <RecipeEditor
+        key={recipe.data.id}
+        recipe={recipe.data}
+        save={(data, dirty) => update.mutateAsync(changedFields(data, dirty))}
+        pending={update.isPending}
+      />
+    )
+  }
+  if (recipe.isPending) return <p role="status">Rezept wird geladen …</p>
+  return (
+    <>
+      <p role="alert">
+        {recipeErrorStatus(recipe.error) === 404
+          ? 'Dieses Rezept ist nicht mehr verfügbar.'
+          : 'Das Rezept konnte nicht geladen werden.'}
+      </p>
+      <Link to="/recipes" className="mt-3 inline-block text-sm font-semibold text-forest underline">
+        ← Rezepte
+      </Link>
+    </>
+  )
+}
+
+function RecipeEditor({
+  recipe,
+  save,
+  pending,
+}: {
+  recipe?: Recipe
+  save: (data: RecipeInput, dirty: Partial<Record<keyof RecipeInput, unknown>>) => Promise<unknown>
+  pending: boolean
+}) {
+  const [names, setNames] = useState<Record<number, string>>(() =>
+    Object.fromEntries(recipe?.ingredients.map((item) => [item.ingredient_id, item.name]) ?? []),
+  )
   const {
     register,
     control,
@@ -26,18 +72,24 @@ export function RecipeForm() {
     getFieldState,
     setFocus,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, dirtyFields },
   } = useForm<Values>({
     resolver: zodResolver(recipeSchema),
     defaultValues: {
-      title: '',
-      description: '',
-      instructions: '',
-      base_servings: 10,
-      meal_type: 'lunch',
-      allergens: [],
-      dietary_labels: [],
-      ingredients: [newIngredient()],
+      title: recipe?.title ?? '',
+      description: recipe?.description ?? '',
+      instructions: recipe?.instructions ?? '',
+      base_servings: recipe?.base_servings ?? 10,
+      meal_type: recipe?.meal_type ?? 'lunch',
+      allergens: recipe?.allergens ?? [],
+      dietary_labels: recipe?.dietary_labels ?? [],
+      ingredients: recipe
+        ? recipe.ingredients.map(({ ingredient_id, amount, unit }) => ({
+            ingredient_id,
+            amount,
+            unit,
+          }))
+        : [newIngredient()],
     },
   })
   const { fields, append, remove, update } = useFieldArray({ control, name: 'ingredients' })
@@ -51,7 +103,6 @@ export function RecipeForm() {
       focusAfterUpdate.current = null
     }
   }, [fields, setFocus])
-  const create = useCreateRecipe()
   const toast = useToast()
   const navigate = useNavigate()
   function selectIngredient(index: number, selected: CatalogIngredient | null) {
@@ -70,12 +121,19 @@ export function RecipeForm() {
   const ingredientError = errors.ingredients?.root?.message ?? errors.ingredients?.message
   async function submit(values: Values) {
     try {
-      await create.mutateAsync({
-        ...values,
-        description: values.description || null,
-        instructions: values.instructions || null,
-      })
-      toast('Rezept erstellt.')
+      await save(
+        {
+          ...values,
+          description: values.description || null,
+          instructions: values.instructions || null,
+        },
+        dirtyFields,
+      )
+      toast(
+        recipe
+          ? 'Rezept gespeichert. Betroffene Einkaufslisten sind jetzt veraltet.'
+          : 'Rezept erstellt.',
+      )
       navigate('/recipes')
     } catch {
       /* Global API notification. */
@@ -86,7 +144,9 @@ export function RecipeForm() {
       <Link to="/recipes" className="text-sm font-semibold text-forest underline">
         ← Rezepte
       </Link>
-      <h1 className="mb-6 mt-4 text-3xl font-bold">Neues Rezept</h1>
+      <h1 className="mb-6 mt-4 text-3xl font-bold">
+        {recipe ? 'Rezept bearbeiten' : 'Neues Rezept'}
+      </h1>
       <form
         onSubmit={handleSubmit(submit)}
         noValidate
@@ -225,8 +285,8 @@ export function RecipeForm() {
             Allergensicherheit.
           </p>
         </fieldset>
-        <Button disabled={create.isPending}>
-          {create.isPending ? 'Wird gespeichert …' : 'Rezept erstellen'}
+        <Button disabled={pending}>
+          {pending ? 'Wird gespeichert …' : recipe ? 'Änderungen speichern' : 'Rezept erstellen'}
         </Button>
       </form>
     </div>

@@ -63,16 +63,19 @@ pfadi-koch/
 
 Implementiert:
 - Projektgrundgerüst mit FastAPI, PostgreSQL-Migrationen und React-Oberfläche
-- Supabase-Auth-Anbindung, private Lager und Rezepte, Dashboard sowie lesende Menüplan- und Einkaufslistenansichten
+- Supabase-Auth-Anbindung, private Lager und Rezepte, Dashboard und Navigation
+- Rezepte suchen, bearbeiten und löschen; bei Menüzuweisungen ist die Löschung gesperrt
+- Lager bearbeiten und löschen; Mahlzeiten pro Tag mit eigener Personenanzahl planen
+- Einkaufslisten berechnen, nach Kategorie anzeigen, Mengen überschreiben und eine Neugenerierung vor dem Speichern prüfen
 
-In Arbeit:
-- Supabase-Projekt konfigurieren und Registrierung, E-Mail-Bestätigung und Anmeldung mit echten Zugangsdaten prüfen
-- Menüplanbearbeitung und Einkaufslistengenerierung gehören weiterhin zum MVP und sind noch nicht implementiert
+Für die Abnahme offen:
+- Registrierung, E-Mail-Bestätigung und Anmeldung im gehosteten Supabase-Projekt prüfen
+- Ein reales Lager mit unabhängig ermittelter Einkaufsliste abnehmen. Der automatisierte Fünf-Tage-Fall verwendet Beispieldaten.
 
 Nächste Schritte:
 - Realistische Lagerbeispiele mit erwarteten Einkaufslisten dokumentieren, inklusive inkompatibler Einheiten und manueller Mengen
 - Mengenberechnung anhand dieser Beispiele isoliert testen
-- Menüplanbearbeitung, Einkaufslistengenerierung, Overrides und sichere Neugenerierung umsetzen
+- Staging-Backend an das gehostete PostgreSQL anbinden und die Anwendung mit einem Koch erproben
 
 ---
 

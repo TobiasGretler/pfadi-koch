@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { campDates, people } from '../lib/format'
 import { useAuth } from '../lib/auth'
-import { useCamps, useRecipes } from '../hooks/resources'
+import { useCamps } from '../hooks/resources'
 import { linkButton } from '@/components/ui/button'
 import type { Camp } from '../lib/contracts'
 
@@ -114,63 +114,5 @@ function CampCard({ camp }: { camp: Camp }) {
         Menüplan ansehen →
       </Link>
     </article>
-  )
-}
-export function CampsPage() {
-  const { data, isLoading, isError } = useCamps()
-  return (
-    <>
-      <Header title="Deine Lager" to="/camps/new" action="Neues Lager" />
-      {isLoading ? (
-        <p>Lager werden geladen …</p>
-      ) : isError ? (
-        <p>Lager konnten nicht geladen werden.</p>
-      ) : data?.length ? (
-        <div className="grid gap-3">
-          {data.map((c) => (
-            <CampCard key={c.id} camp={c} />
-          ))}
-        </div>
-      ) : (
-        <p>Noch keine Lager vorhanden. Erstelle dein erstes Lager.</p>
-      )}
-    </>
-  )
-}
-export function RecipesPage() {
-  const { data, isLoading, isError } = useRecipes()
-  return (
-    <>
-      <Header title="Deine Rezepte" to="/recipes/new" action="Neues Rezept" />
-      {isLoading ? (
-        <p>Rezepte werden geladen …</p>
-      ) : isError ? (
-        <p>Rezepte konnten nicht geladen werden.</p>
-      ) : data?.length ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {data.map((r) => (
-            <article className={card} key={r.id}>
-              <h2 className="font-bold">{r.title}</h2>
-              {r.description && <p className="mt-2 text-sm text-stone-600">{r.description}</p>}
-              <p className="mt-2 text-sm text-stone-500">
-                {r.base_servings} {r.base_servings === 1 ? 'Portion' : 'Portionen'}
-              </p>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <p>Noch keine Rezepte vorhanden. Erstelle dein erstes Rezept.</p>
-      )}
-    </>
-  )
-}
-function Header({ title, to, action }: { title: string; to: string; action: string }) {
-  return (
-    <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-      <h1 className="text-3xl font-bold">{title}</h1>
-      <Link to={to} className={linkButton}>
-        {action}
-      </Link>
-    </div>
   )
 }
