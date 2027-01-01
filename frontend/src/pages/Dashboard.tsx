@@ -73,10 +73,10 @@ function CampCard({ camp }: { camp: Camp }) {
       </div>
       <Link
         className="text-sm font-semibold text-forest underline underline-offset-4"
-        aria-label={`Menüplan ansehen: ${camp.name}`}
+        aria-label={`Weiterplanen: ${camp.name}`}
         to={`/camps/${camp.id}/menu`}
       >
-        Menüplan ansehen →
+        Weiterplanen →
       </Link>
     </article>
   )

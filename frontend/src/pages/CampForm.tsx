@@ -1,3 +1,4 @@
+import axios from 'axios'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -8,6 +9,8 @@ import { useCreateCamp } from '../hooks/resources'
 import type { components } from '../types/api'
 import { useToast } from '../lib/toast'
 import { changedFields } from '../lib/utils'
+import { CampNavigation } from '@/components/CampNavigation'
+import { useUnsavedChanges } from '@/hooks/unsaved-changes'
 import {
   NotebookActions,
   NotebookDocument,
@@ -22,6 +25,23 @@ type Values = z.infer<typeof campSchema>
 type Camp = components['schemas']['CampResponse']
 type CampInput = components['schemas']['CampCreate']
 
+function campSaveMessage(error: unknown, editing: boolean) {
+  if (axios.isAxiosError<{ detail?: { message?: string } }>(error)) {
+    switch (error.response?.status) {
+      case 409:
+        return editing
+          ? (error.response.data?.detail?.message ??
+              'Prüfe den Zeitraum und die bereits geplanten Mahlzeiten.')
+          : 'Bitte prüfe, ob das Lager bereits existiert, oder ändere den Lagernamen.'
+      case 404:
+        return 'Dieses Lager ist nicht mehr verfügbar. Öffne die Lagerübersicht erneut.'
+      case 422:
+        return 'Bitte prüfe Lagername, Teilnehmerzahl und Zeitraum. Das Enddatum darf nicht vor dem Startdatum liegen.'
+    }
+  }
+  return 'Das Lager konnte nicht gespeichert werden. Bitte versuche es erneut.'
+}
+
 export function CampForm() {
   const create = useCreateCamp()
   return <CampFields isSaving={create.isPending} save={(data) => create.mutateAsync(data)} />
@@ -29,10 +49,10 @@ export function CampForm() {
 
 export function CampEditPage() {
   const { id = '' } = useParams()
-  const { data, isLoading, isError } = useCamp(id)
+  const { data, isLoading } = useCamp(id)
   const update = useUpdateCamp(id)
   if (isLoading) return <p role="status">Lager wird geladen …</p>
-  if (isError || !data)
+  if (!data)
     return (
       <>
         <h1 className="text-2xl font-bold">Lager nicht verfügbar</h1>
@@ -66,7 +86,8 @@ function CampFields({
   const {
     register,
     handleSubmit,
-    formState: { errors, dirtyFields },
+    setError,
+    formState: { errors, dirtyFields, isDirty },
   } = useForm<Values>({
     resolver: zodResolver(campSchema),
     defaultValues: {
@@ -79,19 +100,28 @@ function CampFields({
   })
   const navigate = useNavigate()
   const toast = useToast()
+  const { allowNavigation } = useUnsavedChanges(isDirty)
   async function submit(values: Values) {
     try {
-      await save({ ...values, location: values.location || null }, dirtyFields)
+      const saved = await save({ ...values, location: values.location || null }, dirtyFields)
       toast(camp ? 'Lager gespeichert.' : 'Lager erstellt.')
-      navigate('/camps')
-    } catch {
-      /* Global API notification. */
+      allowNavigation()
+      navigate(camp ? '/camps' : `/camps/${saved.id}/menu`)
+    } catch (error) {
+      setError('root.save', { message: campSaveMessage(error, Boolean(camp)) })
     }
   }
   return (
     <NotebookDocument backTo="/camps" backLabel="Lager">
       <form onSubmit={handleSubmit(submit)} noValidate aria-labelledby="camp-editor-title">
-        <NotebookHeader id="camp-editor-title" title={camp ? 'Lager bearbeiten' : 'Neues Lager'} />
+        <NotebookHeader id="camp-editor-title" title={camp ? 'Lager bearbeiten' : 'Neues Lager'}>
+          {camp && (
+            <div className="mt-3 space-y-2">
+              <p className="break-words font-semibold">{camp.name}</p>
+              <CampNavigation campId={camp.id} section="details" />
+            </div>
+          )}
+        </NotebookHeader>
         <NotebookSection title="Lagerdetails">
           <Field label="Lagername" error={errors.name?.message}>
             <Input {...register('name')} />
@@ -129,6 +159,11 @@ function CampFields({
           )}
         </NotebookSection>
         <NotebookActions>
+          {errors.root?.save?.message && (
+            <p role="alert" className="text-sm text-red-700">
+              {errors.root.save.message}
+            </p>
+          )}
           <Button type="submit" disabled={isSaving}>
             {isSaving ? 'Wird gespeichert …' : camp ? 'Änderungen speichern' : 'Lager erstellen'}
           </Button>

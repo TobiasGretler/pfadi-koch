@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, AxiosHeaders } from 'axios'
-import { MemoryRouter } from 'react-router-dom'
-import { afterEach, expect, it, vi } from 'vitest'
+import { createMemoryRouter, Link, Outlet, RouterProvider } from 'react-router-dom'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { UnsavedChangesProvider } from '@/hooks/unsaved-changes'
 import type { ShoppingList } from '../lib/contracts'
 import { ShoppingListsPage } from './ShoppingListsPage'
 
@@ -14,9 +15,30 @@ vi.mock('../lib/api', () => ({ api }))
 vi.mock('../lib/auth', () => ({ useAuth: () => ({ session: { user: { id: 'owner' } } }) }))
 vi.mock('../lib/toast', () => ({ useToast: () => vi.fn() }))
 
+const dialogMethods = ['showModal', 'close'] as const
+const dialogPrototype = HTMLDialogElement.prototype
+const originalDialogMethods = dialogMethods.map((method) =>
+  Object.getOwnPropertyDescriptor(dialogPrototype, method),
+)
+beforeEach(() => {
+  for (const method of dialogMethods) {
+    Object.defineProperty(dialogPrototype, method, {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = method === 'showModal'
+      },
+    })
+  }
+})
+
 afterEach(() => {
   cleanup()
   vi.resetAllMocks()
+  dialogMethods.forEach((method, index) => {
+    const original = originalDialogMethods[index]
+    if (original) Object.defineProperty(dialogPrototype, method, original)
+    else Reflect.deleteProperty(dialogPrototype, method)
+  })
 })
 
 const camp = { id: 2, name: 'Sommerlager' }
@@ -62,14 +84,33 @@ function open(path = listPath, getLists = (): ShoppingList[] => [], getCamps = (
       mutations: { retry: 1, retryDelay: 0 },
     },
   })
+  const router = createMemoryRouter(
+    [
+      {
+        element: (
+          <UnsavedChangesProvider>
+            <Link to="/recipes">Rezepte</Link>
+            <Outlet />
+          </UnsavedChangesProvider>
+        ),
+        children: [
+          { path: listPath, element: <ShoppingListsPage /> },
+          { path: '/recipes', element: <h1>Deine Rezepte</h1> },
+        ],
+      },
+    ],
+    { initialEntries: ['/recipes', path] },
+  )
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <ShoppingListsPage />
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return userEvent.setup()
+  return { user: userEvent.setup(), back: () => act(() => router.navigate(-1)) }
+}
+
+function expectBefore(first: HTMLElement, second: HTMLElement) {
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 }
 
 function httpError(status: number, detail: string) {
@@ -84,7 +125,7 @@ function httpError(status: number, detail: string) {
 
 it('generates the first list in one action with a preselected camp', async () => {
   let saved: ShoppingList[] = []
-  const user = open(`${listPath}?camp=${camp.id}`, () => saved)
+  const { user } = open(`${listPath}?camp=${camp.id}`, () => saved)
   api.post.mockImplementation(async () => {
     const generated = { ...list, is_stale: false }
     saved = [generated]
@@ -93,6 +134,14 @@ it('generates the first list in one action with a preselected camp', async () =>
 
   expect(await screen.findByText('Noch keine Einkaufslisten vorhanden.')).toBeTruthy()
   const generate = await screen.findByRole('button', { name: 'Einkaufsliste generieren' })
+  const navigation = screen.getByRole('navigation', { name: 'Lagerbereich' })
+  expect(screen.getByRole('heading', { name: camp.name })).toBeVisible()
+  expect(within(navigation).getByRole('link', { name: 'Menüplan' })).toHaveAttribute(
+    'href',
+    `/camps/${camp.id}/menu`,
+  )
+  expect(within(navigation).getByText('Einkaufsliste')).toHaveAttribute('aria-current', 'page')
+  expectBefore(navigation, generate)
   expect(screen.getByRole('combobox', { name: 'Lager' })).toHaveValue('2')
   await user.click(generate)
   expect(await screen.findByText('Aktuell')).toBeTruthy()
@@ -100,7 +149,7 @@ it('generates the first list in one action with a preselected camp', async () =>
 })
 
 it('lets the user clear a bookmarked camp that no longer exists', async () => {
-  const user = open(`${listPath}?camp=999`, () => [list])
+  const { user } = open(`${listPath}?camp=999`, () => [list])
   expect(await screen.findByRole('alert')).toHaveTextContent('Dieses Lager wurde nicht gefunden.')
   const filter = screen.getByRole('combobox', { name: 'Lager' })
   expect(filter).toHaveDisplayValue('Lager nicht gefunden')
@@ -132,6 +181,51 @@ const editAmounts = () => screen.findByRole('button', { name: 'Mengen bearbeiten
 const saveAmounts = () => screen.getByRole('button', { name: 'Mengen speichern' })
 const grams = () => screen.getByRole('textbox', { name: 'Manuelle Menge für Mehl (g)' })
 const packages = () => screen.getByRole('textbox', { name: 'Manuelle Menge für Mehl (Pkg)' })
+const discardDialog = () => screen.getByRole('dialog', { name: 'Ungespeicherte Änderungen' })
+const keepEditing = () => within(discardDialog()).getByRole('button', { name: 'Weiter bearbeiten' })
+const discardChanges = () =>
+  within(discardDialog()).getByRole('button', { name: 'Änderungen verwerfen' })
+
+it('keeps drafts when declining filter, link and Back navigation, then discards on confirmation', async () => {
+  const otherCamp = { id: 8, name: 'Herbstlager' }
+  const { user, back } = open(
+    `${listPath}?camp=${camp.id}`,
+    () => [list, { ...list, id: 2, camp_id: otherCamp.id, camp_name: otherCamp.name, items: [] }],
+    () => [camp, otherCamp],
+  )
+  await user.click(await editAmounts())
+  await user.clear(grams())
+  await user.type(grams(), '14')
+
+  const filter = screen.getByRole('combobox', { name: 'Lager' })
+  expect(screen.queryByRole('heading', { name: otherCamp.name })).not.toBeInTheDocument()
+  await user.selectOptions(filter, 'Alle Lager')
+  await user.click(keepEditing())
+  expect(filter).toHaveValue(String(camp.id))
+  expect(grams()).toHaveValue('14')
+
+  await user.click(screen.getByRole('link', { name: 'Rezepte' }))
+  await user.click(keepEditing())
+  expect(grams()).toHaveValue('14')
+
+  await back()
+  await user.click(keepEditing())
+  expect(grams()).toHaveValue('14')
+
+  await user.selectOptions(filter, 'Alle Lager')
+  await user.click(discardChanges())
+  expect(filter).toHaveValue('')
+  expect(await screen.findByRole('heading', { name: otherCamp.name })).toBeVisible()
+  expect(screen.getByRole('heading', { name: camp.name })).toBeVisible()
+  expect(
+    screen.queryByRole('textbox', { name: 'Manuelle Menge für Mehl (g)' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('0 g')).toBeVisible()
+  expect(api.patch).not.toHaveBeenCalled()
+
+  await user.click(screen.getByRole('link', { name: 'Rezepte' }))
+  expect(await screen.findByRole('heading', { name: 'Deine Rezepte' })).toBeVisible()
+})
 
 it('edits multiple quantities together, leaving other rows alone and preserving exact decimal values', async () => {
   let saved = {
@@ -141,7 +235,7 @@ it('edits multiple quantities together, leaving other rows alone and preserving 
       { ...list.items[0], ingredient_id: 4, ingredient_name: 'Zucker', amount_override: '3' },
     ],
   }
-  const user = open(listPath, () => [saved])
+  const { user } = open(listPath, () => [saved])
   mockQuantityWrites((next) => {
     saved = next
   }, saved)
@@ -149,8 +243,13 @@ it('edits multiple quantities together, leaving other rows alone and preserving 
   await screen.findByRole('heading', { name: 'Backwaren' })
   const flourWeight = screen.getByText('0 g').closest('li')!
   expect(within(flourWeight).getByText('Manuell angepasst · Berechnet: 2500 g')).toBeVisible()
-  expect(screen.getByText('Veraltet – bitte neu generieren.')).toBeVisible()
-  expect(screen.getByText(/Letzte Generierung:/)).toBeVisible()
+  const stale = screen.getByText('Veraltet – Aktualisierung nötig.')
+  const generated = screen.getByText(/Letzte Generierung:/)
+  const review = screen.getByRole('button', { name: 'Neugenerierung prüfen' })
+  const lastSaved = screen.getByRole('heading', {
+    name: 'Mengen der zuletzt gespeicherten Version',
+  })
+  for (const item of [stale, generated, review]) expectBefore(item, lastSaved)
   await user.click(await editAmounts())
   expect(grams()).toHaveFocus()
   expect(grams()).toHaveAccessibleDescription(/Feld leeren und speichern/)
@@ -171,7 +270,7 @@ it('edits multiple quantities together, leaving other rows alone and preserving 
 
 it('discards drafts on cancel, rejects invalid inputs and clears an override with a blank', async () => {
   let saved = list
-  const user = open(listPath, () => [saved])
+  const { user } = open(listPath, () => [saved])
   mockQuantityWrites((next) => {
     saved = next
   })
@@ -180,6 +279,10 @@ it('discards drafts on cancel, rejects invalid inputs and clears an override wit
   await user.clear(grams())
   await user.type(grams(), '12')
   await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+  await user.click(keepEditing())
+  expect(grams()).toHaveValue('12')
+  await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+  await user.click(discardChanges())
   expect(await editAmounts()).toHaveFocus()
   expect(screen.getByText('0 g')).toBeVisible()
   expect(api.patch).not.toHaveBeenCalled()
@@ -206,7 +309,7 @@ it('discards drafts on cancel, rejects invalid inputs and clears an override wit
 
 it('reports partial failure, keeps the failed draft and retries only that row', async () => {
   let saved = list
-  const user = open(listPath, () => [saved])
+  const { user } = open(listPath, () => [saved])
   mockQuantityWrites((next) => {
     saved = next
   })
@@ -229,6 +332,9 @@ it('reports partial failure, keeps the failed draft and retries only that row', 
   expect(screen.getByText('55 g')).toBeVisible()
   expect(packages()).toHaveValue('2')
   expect(packages()).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+  await user.click(keepEditing())
+  expect(packages()).toHaveValue('2')
 
   rejectPackages = false
   await user.click(saveAmounts())
@@ -241,9 +347,63 @@ it('reports partial failure, keeps the failed draft and retries only that row', 
   ])
 })
 
+it('reviews changes and removed overrides before the full preview without touching saved amounts', async () => {
+  const previousWeight = { ...list.items[0], amount: '2500.0000000000001' }
+  const nextWeight = { ...previousWeight, amount: '2500.0000000000002' }
+  const removedOverride = { ...list.items[1], amount_override: '2' }
+  const added = { ...list.items[1], ingredient_id: 4, ingredient_name: 'Zucker', amount: '3' }
+  const unchanged = { ...previousWeight, ingredient_id: 5, ingredient_name: 'Hafer' }
+  const { user } = open(listPath, () => [
+    { ...list, items: [previousWeight, removedOverride, unchanged] },
+  ])
+  const originalGet = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) =>
+    url === previewPath
+      ? {
+          data: {
+            camp_id: camp.id,
+            revision: 'preview',
+            items: [nextWeight, added, unchanged],
+            removed_overrides: [removedOverride],
+          },
+        }
+      : originalGet(url),
+  )
+
+  await user.click(await screen.findByRole('button', { name: 'Neugenerierung prüfen' }))
+  const preview = within(await screen.findByRole('region', { name: 'Vorschau der Neugenerierung' }))
+  const full = preview.getByRole('heading', { name: 'Vollständige Vorschau' })
+  for (const preceding of [
+    preview.getByText('Menge geändert: 2500.0000000000001 g → 2500.0000000000002 g'),
+    preview.getByText('Manuelle Menge bleibt erhalten: 0 g'),
+    preview.getByText('Entfernt: 1 Pkg'),
+    preview.getByText('Hinzugefügt: 3 Pkg'),
+    preview.getByRole('heading', { name: 'Entfallende manuelle Anpassungen' }),
+    preview.getByText('2 Pkg'),
+  ]) {
+    expectBefore(preceding, full)
+  }
+  const unchangedInPreview = preview.getByText('Hafer')
+  expectBefore(full, unchangedInPreview)
+  expect(
+    within(unchangedInPreview.closest('li')!).getByText(/Manuelle Menge bleibt erhalten/),
+  ).toBeVisible()
+  const save = preview.getByRole('button', { name: 'Neugenerierung speichern' })
+  expect(save).toBeDisabled()
+  await user.click(
+    preview.getByRole('checkbox', { name: 'Entfallende manuelle Anpassungen verwerfen' }),
+  )
+  expect(save).toBeEnabled()
+  await user.click(preview.getByRole('button', { name: 'Abbrechen' }))
+  expect(api.post).not.toHaveBeenCalled()
+  expect(api.patch).not.toHaveBeenCalled()
+  expect(screen.getByText('2 Pkg')).toBeVisible()
+  expect(screen.queryByText('Zucker')).not.toBeInTheDocument()
+})
+
 it('reloads the saved list after an uncertain outcome and asks for fresh confirmation on conflict', async () => {
   let saved = list
-  const user = open(listPath, () => [saved])
+  const { user } = open(listPath, () => [saved])
   const originalGet = api.get.getMockImplementation()!
   let revision = 'first-revision'
   const extraOverride = { ...list.items[1], amount_override: '2' }
@@ -278,7 +438,9 @@ it('reloads the saved list after an uncertain outcome and asks for fresh confirm
   const confirm = () =>
     within(staged()).getByRole('checkbox', { name: 'Entfallende manuelle Anpassungen verwerfen' })
   const save = () => within(staged()).getByRole('button', { name: 'Neugenerierung speichern' })
-  expect(await screen.findByText('Manuell angepasst · Berechnet: 3000 g')).toBeTruthy()
+  expect(
+    within(staged()).getByText('Manuelle Menge bleibt erhalten · Berechnet: 3000 g'),
+  ).toBeVisible()
   expect(within(staged()).getByText('2 Pkg')).toBeTruthy()
   expect(save()).toBeDisabled()
   await user.click(within(staged()).getByRole('button', { name: 'Abbrechen' }))
@@ -320,7 +482,7 @@ it('reloads the saved list after an uncertain outcome and asks for fresh confirm
 
 it('discards an obsolete preview and updates the camp and list after a not-found response', async () => {
   let gone = false
-  const user = open(
+  const { user } = open(
     `${listPath}?camp=${camp.id}`,
     () => (gone ? [] : [list]),
     () => (gone ? [] : [camp]),
@@ -348,7 +510,7 @@ it('discards an obsolete preview and updates the camp and list after a not-found
 
 it('shows the authoritative amount without retrying an override with a lost response', async () => {
   let saved = list
-  const user = open(listPath, () => [saved])
+  const { user } = open(listPath, () => [saved])
   api.patch.mockImplementation(async () => {
     saved = { ...list, items: [{ ...list.items[0], amount_override: '42' }, list.items[1]] }
     throw httpError(503, 'Antwort nicht verfügbar')
@@ -365,6 +527,7 @@ it('shows the authoritative amount without retrying an override with a lost resp
   expect(grams()).toBeDisabled()
   await user.click(saveAmounts())
   await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(await editAmounts()).toHaveFocus()
   expect(api.patch).toHaveBeenCalledTimes(1)
 })

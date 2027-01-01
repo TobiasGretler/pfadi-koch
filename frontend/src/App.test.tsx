@@ -107,6 +107,11 @@ describe('Anmeldung und Registrierung', () => {
     await user.type(screen.getByLabelText('Passwort'), 'falsches-passwort')
     await user.click(screen.getByRole('button', { name: 'Anmelden' }))
     expect((await screen.findByRole('alert')).textContent).toMatch(/Anmeldung nicht möglich/)
+    expect(
+      within(screen.getByRole('form', { name: 'Willkommen zurück' })).getByText(
+        /Anmeldung nicht möglich/,
+      ),
+    ).toBeTruthy()
     expect(screen.queryByText(/Unknown account/)).toBeNull()
     expect(window.location.pathname).toBe('/login')
   })
@@ -114,7 +119,10 @@ describe('Anmeldung und Registrierung', () => {
   it('clears validation and registration confirmation when navigating back to login', async () => {
     const user = open('/register')
     await user.click(await screen.findByRole('button', { name: 'Registrieren' }))
-    await screen.findByText(/gültige E-Mail-Adresse/)
+    const validation = await screen.findByText(/gültige E-Mail-Adresse/)
+    const email = screen.getByRole('textbox', { name: 'E-Mail' })
+    expect(email.getAttribute('aria-invalid')).toBe('true')
+    expect(email.getAttribute('aria-describedby')).toBe(validation.id)
     await user.click(screen.getByRole('link', { name: 'Anmelden' }))
     expect(screen.queryByText(/gültige E-Mail-Adresse/)).toBeNull()
     await user.click(screen.getByRole('link', { name: 'Konto erstellen' }))
@@ -271,7 +279,9 @@ describe('Private sessions', () => {
     await user.type(screen.getByLabelText('Enddatum'), '2027-07-10')
     await user.click(screen.getByRole('button', { name: 'Lager erstellen' }))
     await user.click(await screen.findByRole('button', { name: 'Erneut versuchen' }))
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Erneut versuchen' })).toBeNull(),
+    )
     expect(adapter).toHaveBeenCalledTimes(1)
     expect(screen.getByDisplayValue('Sommerlager')).toBeTruthy()
     api.defaults.adapter = async (config) => response(config)

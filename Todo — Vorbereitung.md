@@ -21,6 +21,13 @@
 - [ ] Mengenberechnung anhand dieser Beispiele testen
 - [ ] Privaten End-to-End-Ablauf Rezept → Lager → Menüplan → Einkaufsliste umsetzen, danach Overrides und vollständige MVP-Abnahme ergänzen
 
+### UX-Abnahme im realen Lager (UX-09)
+
+- **Vorbereitung:** Einen Koch einladen, der Pfadi Koch noch nicht kennt. Ein reales Fünf-Tage-Lager mit Rezepten, wechselnden Personenzahlen und einer unabhängig berechneten Einkaufsliste vorbereiten. Keine Namen oder Gesundheitsdaten von Teilnehmenden im Test erfassen.
+- **Aufgabe ohne Anleitung:** «Plane die Mahlzeiten dieses Lagers und bereite den Einkauf vor.» Ab dem Einstieg die Zeit bis zur ersten gespeicherten Mahlzeit und zur ersten nicht leeren Einkaufsliste messen. Umwege, Abbrüche und Stellen mit Hilfebedarf notieren, ohne einzugreifen.
+- **Im Einsatz:** Auf dem Smartphone ein geplantes Rezept öffnen lassen und fragen, für wie viele Personen dessen angezeigte Mengen gelten. Dann den Menüplan ändern, zur Einkaufsliste zurückkehren und beobachten, ob der Koch den veralteten Stand erkennt, die Vorschau findet und die Folgen für manuelle Mengen versteht.
+- **Abnahme:** Die erzeugte Liste mit der unabhängigen Berechnung vergleichen, einschliesslich nicht kombinierbarer Einheiten. Vor öffentlicher Freigabe in Staging Impressum, Kontakt und die zum Hosting passende Datenschutzerklärung prüfen. Ergebnis, Abweichungen und offene Entscheide festhalten. Automatisierte Tests mit Beispieldaten ersetzen diesen Pilot nicht.
+
 **Projektsetup**
 
 - [ ] `.env.example` definieren — welche Umgebungsvariablen braucht das Projekt

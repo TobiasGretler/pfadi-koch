@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { createMemoryRouter, Outlet, RouterProvider, useLocation } from 'react-router-dom'
+import { UnsavedChangesProvider } from '@/hooks/unsaved-changes'
 import { Dashboard } from './Dashboard'
 import { CampForm } from './CampForm'
 import { CampsPage } from './CampsPage'
@@ -21,7 +23,12 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-function open(page: React.ReactElement) {
+function MenuDestination() {
+  const { pathname, search } = useLocation()
+  return <p>{pathname + search}</p>
+}
+
+function open(page: React.ReactElement, path = '/') {
   const client = new QueryClient({
     mutationCache: new MutationCache({
       onError(error, _variables, _context, mutation) {
@@ -31,15 +38,28 @@ function open(page: React.ReactElement) {
     }),
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
+  const router = createMemoryRouter(
+    [
+      {
+        element: (
+          <UnsavedChangesProvider>
+            <Outlet />
+          </UnsavedChangesProvider>
+        ),
+        children: [
+          { path: '/', element: page },
+          { path: '/camps', element: <CampsPage /> },
+          { path: '/camps/:id/menu', element: <MenuDestination /> },
+          { path: '/recipes', element: <p>Rezeptübersicht</p> },
+          { path: '/recipes/new', element: page },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  )
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <Routes>
-          <Route path="/" element={page} />
-          <Route path="/camps" element={<CampsPage />} />
-          <Route path="/recipes" element={<p>Rezeptübersicht</p>} />
-        </Routes>
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
   return userEvent.setup()
@@ -60,6 +80,10 @@ it('requests three recent camps without limiting the cached full list', async ()
     .mockResolvedValueOnce({ data: [camp, { ...camp, id: 2, name: 'Pfila' }] })
   const user = open(<Dashboard />)
   await screen.findByText('Sola')
+  expect(screen.getByRole('link', { name: 'Weiterplanen: Sola' })).toHaveAttribute(
+    'href',
+    '/camps/1/menu',
+  )
   expect(api.get).toHaveBeenCalledWith('/camps?limit=3')
   await user.click(screen.getByRole('link', { name: 'Alle Lager' }))
   await screen.findByText('Pfila')
@@ -74,15 +98,18 @@ it('links each camp to its menu', async () => {
   )
 })
 
-it('creates a camp and returns to the list', async () => {
+it('opens the newly created camp menu without a discard prompt', async () => {
   api.post.mockResolvedValue({ data: camp })
-  api.get.mockResolvedValue({ data: [camp] })
   const user = open(<CampForm />)
+  const canUnload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  expect(canUnload()).toBe(true)
   await user.type(screen.getByLabelText('Lagername'), ' Sola ')
+  expect(canUnload()).toBe(false)
   await user.type(screen.getByLabelText('Startdatum'), camp.start_date)
   await user.type(screen.getByLabelText('Enddatum'), camp.end_date)
   await user.click(screen.getByRole('button', { name: 'Lager erstellen' }))
-  await screen.findByText('Sola')
+  await screen.findByText('/camps/1/menu')
+  expect(canUnload()).toBe(true)
   expect(api.post).toHaveBeenCalledWith('/camps', {
     name: 'Sola',
     headcount: 1,
@@ -90,6 +117,26 @@ it('creates a camp and returns to the list', async () => {
     end_date: camp.end_date,
     location: null,
   })
+})
+
+it('returns a newly created recipe to its originating meal with its new ID', async () => {
+  api.post.mockResolvedValue({ data: { id: 42 } })
+  const user = open(<RecipeForm />, '/recipes/new?camp=7&day=3&meal=dinner')
+
+  expect(screen.getByRole('link', { name: /Zur Mahlzeit/ })).toHaveAttribute(
+    'href',
+    '/camps/7/menu?day=3&meal=dinner',
+  )
+  expect(screen.getByLabelText('Mahlzeit')).toHaveValue('dinner')
+  await user.type(screen.getByLabelText('Titel'), 'Pasta')
+  const manual = screen.getByRole('group', { name: 'Neue Zutat erfassen' })
+  await user.type(within(manual).getByLabelText('Name'), 'Nudeln')
+  await user.click(screen.getByRole('button', { name: 'Rezept erstellen' }))
+  await screen.findByText('/camps/7/menu?day=3&meal=dinner&recipe=42')
+  expect(api.post).toHaveBeenCalledWith(
+    '/recipes',
+    expect.objectContaining({ title: 'Pasta', meal_type: 'dinner' }),
+  )
 })
 
 it('pages filtered matches and keeps selection and unit after cancelling a different search', async () => {
@@ -138,7 +185,11 @@ it('refreshes stale catalogue results after a name conflict without losing the d
   await user.click(screen.getByRole('combobox', { name: 'Zutat' }))
   await screen.findByText('Keine Zutaten gefunden.')
   await user.type(screen.getByLabelText('Name'), 'Milch')
-  await user.click(screen.getByRole('button', { name: 'Rezept erstellen' }))
+  const submit = screen.getByRole('button', { name: 'Rezept erstellen' })
+  await user.click(submit)
+  expect(await within(submit.parentElement!).findByRole('alert')).toHaveTextContent(
+    'Zutatenkatalog',
+  )
   expect(notify).toHaveBeenCalledWith(expect.stringContaining('Zutatenkatalog'))
   expect(screen.getByDisplayValue('Milch')).toBeTruthy()
   await user.click(screen.getByRole('combobox', { name: 'Zutat' }))
@@ -151,8 +202,11 @@ it('explains how to correct rejected camp dates', async () => {
   await user.type(screen.getByLabelText('Lagername'), 'Sola')
   await user.type(screen.getByLabelText('Startdatum'), camp.start_date)
   await user.type(screen.getByLabelText('Enddatum'), camp.end_date)
-  await user.click(screen.getByRole('button', { name: 'Lager erstellen' }))
+  const submit = screen.getByRole('button', { name: 'Lager erstellen' })
+  await user.click(submit)
+  expect(await within(submit.parentElement!).findByRole('alert')).toHaveTextContent('Enddatum')
   expect(notify).toHaveBeenCalledWith(expect.stringContaining('Enddatum'))
+  expect(screen.getByLabelText('Lagername')).toHaveValue('Sola')
 })
 
 it('combines catalogue IDs and new ingredients without rounding amounts', async () => {

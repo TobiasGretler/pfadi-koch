@@ -3,6 +3,7 @@ import { NavLink, Link, Outlet, useMatch } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import { Button } from '@/components/ui/button'
+import { useUnsavedChanges } from '@/hooks/unsaved-changes'
 
 export function Footer() {
   return (
@@ -18,6 +19,7 @@ export function Footer() {
 }
 export function Layout() {
   const toast = useToast()
+  const { confirmDiscard } = useUnsavedChanges(false)
   const campMenu = useMatch('/camps/:id/menu')
   const menus = useMatch('/menus')
   const camps = useMatch('/camps/*')
@@ -79,7 +81,7 @@ export function Layout() {
           <Button
             variant="ghost"
             className="col-start-2 row-start-1 justify-self-end px-2 text-stone-700 underline decoration-stone-400 underline-offset-4 lg:col-start-3"
-            onClick={() => void logout()}
+            onClick={() => confirmDiscard(() => void logout())}
           >
             Abmelden
           </Button>

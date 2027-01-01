@@ -14,6 +14,7 @@ import { Footer } from '../components/Layout'
 type Values = z.infer<typeof registerSchema>
 export function AuthPage({ register: registering }: { register: boolean }) {
   const [sent, setSent] = useState(false)
+  const [failure, setFailure] = useState<string>()
   const confirmationHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (sent) confirmationHeading.current?.focus()
@@ -27,8 +28,14 @@ export function AuthPage({ register: registering }: { register: boolean }) {
     resolver: zodResolver(registering ? registerSchema : loginSchema),
     defaultValues: { email: '', password: '', confirm: '' },
   })
+  function reportFailure(message: string) {
+    setFailure(message)
+    toast(message, true)
+  }
+
   async function submit(values: Values) {
     if (!supabase) return
+    setFailure(undefined)
     try {
       if (registering) {
         const { data, error } = await supabase.auth.signUp({
@@ -37,9 +44,8 @@ export function AuthPage({ register: registering }: { register: boolean }) {
           options: { emailRedirectTo: `${window.location.origin}/login` },
         })
         if (error) {
-          toast(
+          reportFailure(
             'Die Registrierung konnte nicht abgeschlossen werden. Bitte versuche es später erneut.',
-            true,
           )
           return
         }
@@ -53,15 +59,16 @@ export function AuthPage({ register: registering }: { register: boolean }) {
         })
         if (error || !data.user?.email_confirmed_at) {
           if (data.session) await supabase.auth.signOut({ scope: 'local' })
-          toast(
+          reportFailure(
             'Anmeldung nicht möglich. Bitte prüfe deine Angaben und bestätige deine E-Mail-Adresse.',
-            true,
           )
           return
         }
       }
     } catch {
-      toast('Die Anfrage konnte nicht abgeschlossen werden. Bitte versuche es später erneut.', true)
+      reportFailure(
+        'Die Anfrage konnte nicht abgeschlossen werden. Bitte versuche es später erneut.',
+      )
     }
   }
   return (
@@ -85,6 +92,7 @@ export function AuthPage({ register: registering }: { register: boolean }) {
         <div className="border-y border-stone-300 py-5 sm:py-6">
           {registering ? (
             <h1
+              id="auth-title"
               ref={confirmationHeading}
               tabIndex={sent ? -1 : undefined}
               className="text-3xl font-bold"
@@ -92,7 +100,9 @@ export function AuthPage({ register: registering }: { register: boolean }) {
               {sent ? 'Prüfe dein E-Mail-Postfach' : 'Konto erstellen'}
             </h1>
           ) : (
-            <h2 className="text-xl font-bold">Willkommen zurück</h2>
+            <h2 id="auth-title" className="text-xl font-bold">
+              Willkommen zurück
+            </h2>
           )}
           {sent ? (
             <div className="mt-4">
@@ -106,7 +116,13 @@ export function AuthPage({ register: registering }: { register: boolean }) {
               </Button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit(submit)} className="mt-4 space-y-4" noValidate>
+            <form
+              aria-labelledby="auth-title"
+              aria-describedby={failure ? 'auth-submit-error' : undefined}
+              onSubmit={handleSubmit(submit)}
+              className="mt-4 space-y-4"
+              noValidate
+            >
               {registering && (
                 <p className="text-stone-700">
                   Bestätige deine E-Mail-Adresse, bevor du dich anmeldest. Deine Lagerdaten bleiben
@@ -135,6 +151,11 @@ export function AuthPage({ register: registering }: { register: boolean }) {
                 <Field label="Passwort bestätigen" error={errors.confirm?.message}>
                   <Input type="password" autoComplete="new-password" {...register('confirm')} />
                 </Field>
+              )}
+              {failure && (
+                <p id="auth-submit-error" className="text-sm text-red-700">
+                  {failure}
+                </p>
               )}
               <Button className="w-full" disabled={isSubmitting}>
                 {isSubmitting ? 'Bitte warten …' : registering ? 'Registrieren' : 'Anmelden'}

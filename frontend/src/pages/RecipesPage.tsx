@@ -25,6 +25,7 @@ export function RecipesPage() {
   const remove = useDeleteRecipe()
   const recipes = useFilteredRecipes({ q: query, meal_type: meal || undefined })
   const waiting = search.trim() !== query
+  const refreshing = waiting || recipes.isFetching
   const blocked = recipeErrorStatus(remove.error) === 409
 
   useEffect(() => {
@@ -92,12 +93,29 @@ export function RecipesPage() {
             ))}
           </Select>
         </Field>
+        {(search || meal) && (
+          <Button
+            type="button"
+            variant="outline"
+            className="justify-self-start"
+            onClick={() => {
+              setSearch('')
+              setQuery('')
+              setMeal('')
+              searchInput.current?.focus()
+            }}
+          >
+            Filter zurücksetzen
+          </Button>
+        )}
       </div>
-      {waiting || recipes.isPending ? (
-        <p role="status">Rezepte werden geladen …</p>
-      ) : recipes.isError ? (
-        <p role="alert">Rezepte konnten nicht geladen werden.</p>
-      ) : recipes.data.length ? (
+      {refreshing && (
+        <p role="status" className="mb-2 text-sm text-stone-600">
+          {recipes.data ? 'Rezepte werden aktualisiert …' : 'Rezepte werden geladen …'}
+        </p>
+      )}
+      {recipes.isError && <p role="alert">Rezepte konnten nicht geladen werden.</p>}
+      {recipes.data?.length ? (
         <ul className="divide-y border-y">
           {recipes.data.map((recipe) => (
             <li className="gap-4 py-4 sm:flex sm:items-center sm:justify-between" key={recipe.id}>
@@ -140,11 +158,14 @@ export function RecipesPage() {
           ))}
         </ul>
       ) : (
-        <p role="status">
-          {query || meal
-            ? 'Keine passenden Rezepte gefunden.'
-            : 'Noch keine Rezepte vorhanden. Erstelle dein erstes Rezept.'}
-        </p>
+        recipes.data &&
+        !refreshing && (
+          <p role="status">
+            {query || meal
+              ? 'Keine passenden Rezepte gefunden.'
+              : 'Noch keine Rezepte vorhanden. Erstelle dein erstes Rezept.'}
+          </p>
+        )
       )}
       <dialog
         ref={dialog}
