@@ -102,18 +102,30 @@ export function useGenerateShoppingList(camp: number) {
   })
 }
 
-export function useUpdateShoppingItem(list: number, ingredient: number, unit: string) {
+export function useUpdateShoppingItem(list: number) {
   const query = useQueryClient()
   const { session } = useAuth()
   const owner = session?.user.id ?? ''
   const key = shoppingListKeys.user(owner)
-  const itemPath = `${shoppingPath}/${list}/items/${ingredient}/${encodeURIComponent(unit)}`
   return useMutation({
     meta: inlineErrors,
     retry: false,
-    mutationFn: (data: OverrideInput) =>
-      api.patch<ShoppingItem>(itemPath, data).then((r) => r.data),
-    onSuccess: (updated) => {
+    mutationFn: ({
+      ingredient,
+      unit,
+      data,
+    }: {
+      ingredient: number
+      unit: string
+      data: OverrideInput
+    }) =>
+      api
+        .patch<ShoppingItem>(
+          `${shoppingPath}/${list}/items/${ingredient}/${encodeURIComponent(unit)}`,
+          data,
+        )
+        .then((r) => r.data),
+    onSuccess: (updated, { ingredient, unit }) => {
       query.setQueryData<ShoppingList[]>(key, (lists) =>
         lists?.map((current) =>
           current.id === list

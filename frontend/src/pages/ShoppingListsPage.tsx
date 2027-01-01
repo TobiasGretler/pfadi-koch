@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
@@ -23,18 +23,38 @@ import type { ShoppingList } from '../lib/contracts'
 import { useToast } from '../lib/toast'
 
 const overrideSchema = z.object({
-  amount: z
-    .string()
-    .trim()
-    .regex(
-      /^(?:\d{1,31}(?:[,.]\d{1,13})?)?$/,
-      'Gib eine nicht negative Menge mit höchstens 13 Nachkommastellen ein.',
-    ),
+  amounts: z.record(
+    z.string(),
+    z
+      .string()
+      .trim()
+      .regex(
+        /^(?:\d{1,31}(?:[,.]\d{1,13})?)?$/,
+        'Gib eine nicht negative Menge mit höchstens 13 Nachkommastellen ein.',
+      ),
+  ),
 })
 
 type OverrideFields = z.infer<typeof overrideSchema>
 
-function GroupedItems({ items, listId }: { items: ShoppingItem[]; listId?: number }) {
+function itemKey(item: ShoppingItem) {
+  return `${item.ingredient_id}:${item.unit}`
+}
+
+function comparableAmount(amount: string) {
+  if (!amount) return ''
+  const [whole, fraction = ''] = amount.replace(',', '.').split('.')
+  const decimals = fraction.replace(/0+$/, '')
+  return `${whole.replace(/^0+(?=\d)/, '')}${decimals ? `.${decimals}` : ''}`
+}
+
+function GroupedItems({
+  items,
+  renderOverride,
+}: {
+  items: ShoppingItem[]
+  renderOverride?: (item: ShoppingItem) => ReactNode
+}) {
   if (!items.length)
     return <p className="mt-4 text-stone-600">Diese Einkaufsliste enthält keine Zutaten.</p>
 
@@ -47,7 +67,7 @@ function GroupedItems({ items, listId }: { items: ShoppingItem[]; listId?: numbe
   }
 
   return (
-    <div className="mt-4 space-y-4">
+    <div className="mt-4 space-y-3">
       {[...groups]
         .sort(([a], [b]) => a.localeCompare(b, 'de-CH'))
         .map(([category, group]) => (
@@ -62,8 +82,8 @@ function GroupedItems({ items, listId }: { items: ShoppingItem[]; listId?: numbe
                 )
                 .map((item) => (
                   <li
-                    key={`${item.ingredient_id}:${item.unit}`}
-                    className="grid grid-cols-2 items-baseline gap-x-4 gap-y-1 py-2"
+                    key={itemKey(item)}
+                    className="grid grid-cols-2 items-baseline gap-x-3 gap-y-1 py-1.5"
                   >
                     <p className="min-w-0 break-words font-medium">{item.ingredient_name}</p>
                     <div className="min-w-0 break-words text-right tabular-nums">
@@ -76,11 +96,7 @@ function GroupedItems({ items, listId }: { items: ShoppingItem[]; listId?: numbe
                         </p>
                       )}
                     </div>
-                    {listId !== undefined && (
-                      <div className="col-span-2">
-                        <OverrideControl listId={listId} item={item} />
-                      </div>
-                    )}
+                    {renderOverride && <div className="col-start-2">{renderOverride(item)}</div>}
                   </li>
                 ))}
             </ul>
@@ -90,134 +106,183 @@ function GroupedItems({ items, listId }: { items: ShoppingItem[]; listId?: numbe
   )
 }
 
-function OverrideControl({ listId, item }: { listId: number; item: ShoppingItem }) {
-  const [editing, setEditing] = useState(false)
-  const [notice, setNotice] = useState<string>()
-  const trigger = useRef<HTMLButtonElement>(null)
-  const restoreFocus = useRef(false)
-
-  useLayoutEffect(() => {
-    if (!editing && restoreFocus.current) {
-      restoreFocus.current = false
-      trigger.current?.focus()
-    }
-  }, [editing])
-
-  function close(message?: string) {
-    restoreFocus.current = true
-    setNotice(message)
-    setEditing(false)
-  }
-
-  return editing ? (
-    <OverrideEditor listId={listId} item={item} close={close} />
-  ) : (
-    <>
-      {notice && (
-        <p role="alert" className="text-sm text-red-700">
-          {notice}
-        </p>
-      )}
-      <Button
-        ref={trigger}
-        type="button"
-        variant="ghost"
-        className="-ml-3 min-h-11 px-3"
-        onClick={() => setEditing(true)}
-      >
-        Menge anpassen
-      </Button>
-    </>
-  )
-}
-
-function OverrideEditor({
-  listId,
-  item,
-  close,
-}: {
-  listId: number
-  item: ShoppingItem
-  close: (message?: string) => void
-}) {
-  const clearHint = useId()
-  const hasOverride = item.amount_override !== null
-  const save = useUpdateShoppingItem(listId, item.ingredient_id, item.unit)
+function OverrideEditor({ list, close }: { list: ShoppingList; close: () => void }) {
+  const hint = useId()
   const toast = useToast()
-  const { control, handleSubmit, setFocus } = useForm<OverrideFields>({
+  const save = useUpdateShoppingItem(list.id)
+  const form = useRef<HTMLFormElement>(null)
+  const [originalItems] = useState(list.items)
+  const baseline = useRef<Record<string, string> | null>(null)
+  if (!baseline.current) {
+    baseline.current = Object.fromEntries(
+      originalItems.map((item) => [itemKey(item), item.amount_override ?? '']),
+    )
+  }
+  const savedAmounts = baseline.current
+  const [failures, setFailures] = useState<Record<string, { message: string; blocked: boolean }>>(
+    {},
+  )
+  const focusFailure = useRef(false)
+  const {
+    control,
+    handleSubmit,
+    resetField,
+    formState: { isSubmitting, submitCount },
+  } = useForm<OverrideFields>({
     resolver: zodResolver(overrideSchema),
-    defaultValues: { amount: item.amount_override ?? '' },
+    defaultValues: { amounts: savedAmounts },
   })
 
   useLayoutEffect(() => {
-    setFocus('amount')
-  }, [setFocus])
+    form.current?.querySelector('input')?.focus()
+  }, [])
 
-  function apply(amount: string | null) {
-    save.mutate(
-      { amount_override: amount },
-      {
-        onSuccess: () => {
-          close()
-          toast('Menge gespeichert.')
-        },
-        onError: (error) => {
-          if (isShoppingMissing(error)) {
-            close(shoppingError(error, 'Diese Position wurde nicht gefunden.'))
-          } else if (isShoppingOutcomeUnknown(error)) {
-            close(
-              'Der Speicherstatus der Menge ist unklar. Prüfe den aktuellen Stand, bevor du erneut speicherst.',
-            )
-          }
-        },
-      },
-    )
+  useLayoutEffect(() => {
+    if (!isSubmitting && focusFailure.current) {
+      focusFailure.current = false
+      form.current
+        ?.querySelector<HTMLElement>('input[aria-invalid="true"]:not(:disabled), [data-save-error]')
+        ?.focus()
+    }
+  }, [isSubmitting, submitCount])
+
+  async function apply({ amounts }: OverrideFields) {
+    const remaining = { ...failures }
+    let saved = false
+    for (const item of originalItems) {
+      const key = itemKey(item)
+      if (
+        remaining[key]?.blocked ||
+        comparableAmount(amounts[key]) === comparableAmount(savedAmounts[key])
+      )
+        continue
+
+      const amount = amounts[key].replace(',', '.')
+      try {
+        await save.mutateAsync({
+          ingredient: item.ingredient_id,
+          unit: item.unit,
+          data: { amount_override: amount || null },
+        })
+        savedAmounts[key] = amount
+        resetField(`amounts.${key}`, { defaultValue: amount })
+        delete remaining[key]
+        saved = true
+      } catch (error) {
+        const unknown = isShoppingOutcomeUnknown(error)
+        remaining[key] = {
+          blocked: unknown || isShoppingMissing(error),
+          message: unknown
+            ? 'Der Speicherstatus der Menge ist unklar. Prüfe die angezeigte Menge, bevor du die Position erneut bearbeitest.'
+            : shoppingError(error, 'Die Menge konnte nicht gespeichert werden.'),
+        }
+      }
+    }
+    if (saved) toast('Mengen gespeichert.')
+    if (Object.keys(remaining).length) {
+      focusFailure.current = true
+      setFailures(remaining)
+    } else {
+      close()
+    }
   }
+
+  const currentItems = new Map(list.items.map((item) => [itemKey(item), item]))
 
   return (
     <form
-      className="space-y-2"
-      onSubmit={handleSubmit(({ amount }) => apply(amount ? amount.replace(',', '.') : null))}
+      ref={form}
+      onSubmit={handleSubmit(apply, () => {
+        focusFailure.current = true
+      })}
     >
-      <Controller
-        control={control}
-        name="amount"
-        render={({ field, fieldState }) => (
-          <Field label={`Manuelle Menge (${item.unit})`} error={fieldState.error?.message}>
-            <Input
-              {...field}
-              aria-invalid={fieldState.invalid}
-              aria-describedby={hasOverride ? clearHint : undefined}
-              inputMode="decimal"
-              className="max-w-64"
-              disabled={save.isPending}
+      <p id={hint} className="mt-3 text-sm text-stone-600">
+        Feld leeren und speichern, um wieder die berechnete Menge zu verwenden.
+      </p>
+      <GroupedItems
+        items={originalItems.map((item) => currentItems.get(itemKey(item)) ?? item)}
+        renderOverride={(item) => {
+          const key = itemKey(item)
+          const failure = failures[key]
+          const errorId = `${hint}-${key}`
+          return (
+            <Controller
+              control={control}
+              name={`amounts.${key}`}
+              render={({ field, fieldState }) => {
+                const message = fieldState.error?.message ?? failure?.message
+                return (
+                  <>
+                    <Input
+                      {...field}
+                      aria-label={`Manuelle Menge für ${item.ingredient_name} (${item.unit})`}
+                      aria-invalid={fieldState.invalid || !!failure}
+                      aria-describedby={message ? `${hint} ${errorId}` : hint}
+                      inputMode="decimal"
+                      className="ml-auto min-h-11 max-w-48 text-right tabular-nums"
+                      disabled={isSubmitting || failure?.blocked}
+                      onChange={(event) => {
+                        field.onChange(event)
+                        if (failure) {
+                          setFailures((current) => {
+                            const next = { ...current }
+                            delete next[key]
+                            return next
+                          })
+                        }
+                      }}
+                    />
+                    {message && (
+                      <p
+                        id={errorId}
+                        role="alert"
+                        tabIndex={-1}
+                        data-save-error={failure ? '' : undefined}
+                        className="mt-1 text-sm text-red-700"
+                      >
+                        {message}
+                      </p>
+                    )}
+                  </>
+                )
+              }}
             />
-          </Field>
-        )}
+          )
+        }}
       />
-      {hasOverride && (
-        <p id={clearHint} className="text-sm text-stone-600">
-          Feld leeren und speichern, um wieder die berechnete Menge zu verwenden.
+      {Object.keys(failures).length > 0 && (
+        <p className="mt-3 text-sm text-stone-600">
+          Erfolgreich gespeicherte Mengen bleiben erhalten. Abbrechen verwirft nur offene
+          Änderungen.
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={save.isPending}>
-          Menge speichern
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button type="submit" className="min-h-11" disabled={isSubmitting}>
+          {isSubmitting ? 'Mengen werden gespeichert …' : 'Mengen speichern'}
         </Button>
-        <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => close()}>
+        <Button
+          type="button"
+          variant="ghost"
+          className="min-h-11"
+          disabled={isSubmitting}
+          onClick={close}
+        >
           Abbrechen
         </Button>
       </div>
-      {save.isError && (
-        <p role="alert" className="text-sm text-red-700">
-          {shoppingError(save.error, 'Die Menge konnte nicht gespeichert werden.')}
-        </p>
-      )}
     </form>
   )
 }
 
-function Regeneration({ camp }: { camp: number }) {
+function Regeneration({
+  camp,
+  editing,
+  onBusyChange,
+}: {
+  camp: number
+  editing: boolean
+  onBusyChange: (busy: boolean) => void
+}) {
   const heading = useId()
   const request = useShoppingPreview(camp)
   const generate = useGenerateShoppingList(camp)
@@ -226,6 +291,9 @@ function Regeneration({ camp }: { camp: number }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const previewHeading = useRef<HTMLHeadingElement>(null)
   const restoreFocus = useRef(false)
+  const busy = !!preview || request.isPending || generate.isPending
+  useLayoutEffect(() => onBusyChange(busy), [busy, onBusyChange])
+
   const conflict = isShoppingConflict(generate.error)
   const unknown = isShoppingOutcomeUnknown(generate.error)
   const saveProblem = !generate.isError
@@ -295,7 +363,7 @@ function Regeneration({ camp }: { camp: number }) {
         <Button
           ref={trigger}
           type="button"
-          disabled={request.isPending || generate.isPending}
+          disabled={editing || request.isPending || generate.isPending}
           onClick={loadPreview}
         >
           {request.isPending
@@ -468,9 +536,24 @@ export function ShoppingListsPage() {
 }
 
 function SavedList({ list }: { list: ShoppingList }) {
+  const heading = useId()
+  const [editing, setEditing] = useState(false)
+  const [regenerating, setRegenerating] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
+
+  useLayoutEffect(() => {
+    if (!editing && restoreFocus.current) {
+      restoreFocus.current = false
+      trigger.current?.focus()
+    }
+  }, [editing])
+
   return (
-    <section className="border-t pt-5">
-      <h2 className="text-xl font-bold">{list.camp_name}</h2>
+    <section aria-labelledby={heading} className="border-t pt-5">
+      <h2 id={heading} className="text-xl font-bold">
+        {list.camp_name}
+      </h2>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
         <p className="text-stone-600">
           Letzte Generierung:{' '}
@@ -486,8 +569,30 @@ function SavedList({ list }: { list: ShoppingList }) {
         </Link>
       </div>
       <h3 className="sr-only">Gespeicherte Zutaten</h3>
-      <GroupedItems items={list.items} listId={list.id} />
-      <Regeneration camp={list.camp_id} />
+      {editing ? (
+        <OverrideEditor
+          list={list}
+          close={() => {
+            restoreFocus.current = true
+            setEditing(false)
+          }}
+        />
+      ) : (
+        <>
+          <Button
+            ref={trigger}
+            type="button"
+            variant="outline"
+            className="mt-3 min-h-11"
+            disabled={regenerating || !list.items.length}
+            onClick={() => setEditing(true)}
+          >
+            Mengen bearbeiten
+          </Button>
+          <GroupedItems items={list.items} />
+        </>
+      )}
+      <Regeneration camp={list.camp_id} editing={editing} onBusyChange={setRegenerating} />
     </section>
   )
 }
