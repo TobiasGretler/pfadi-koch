@@ -1,8 +1,10 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
+import { CampNavigation } from '@/components/CampNavigation'
+import { useUnsavedChanges } from '@/hooks/unsaved-changes'
 import { Button } from '../components/ui/button'
 import { Field, Select } from '../components/ui/controls'
 import { Input } from '../components/ui/input'
@@ -22,6 +24,7 @@ import {
 import type { ShoppingList } from '../lib/contracts'
 import { useToast } from '../lib/toast'
 
+const overridePattern = /^(?:\d{1,31}(?:[,.]\d{1,13})?)?$/
 const overrideSchema = z.object({
   amounts: z.record(
     z.string(),
@@ -29,7 +32,7 @@ const overrideSchema = z.object({
       .string()
       .trim()
       .regex(
-        /^(?:\d{1,31}(?:[,.]\d{1,13})?)?$/,
+        overridePattern,
         'Gib eine nicht negative Menge mit höchstens 13 Nachkommastellen ein.',
       ),
   ),
@@ -41,8 +44,9 @@ function itemKey(item: ShoppingItem) {
   return `${item.ingredient_id}:${item.unit}`
 }
 
-function comparableAmount(amount: string) {
-  if (!amount) return ''
+function comparableAmount(raw: string) {
+  const amount = raw.trim()
+  if (!amount || !overridePattern.test(amount)) return amount
   const [whole, fraction = ''] = amount.replace(',', '.').split('.')
   const decimals = fraction.replace(/0+$/, '')
   return `${whole.replace(/^0+(?=\d)/, '')}${decimals ? `.${decimals}` : ''}`
@@ -51,9 +55,11 @@ function comparableAmount(amount: string) {
 function GroupedItems({
   items,
   renderOverride,
+  preview = false,
 }: {
   items: ShoppingItem[]
   renderOverride?: (item: ShoppingItem) => ReactNode
+  preview?: boolean
 }) {
   if (!items.length)
     return <p className="mt-4 text-stone-600">Diese Einkaufsliste enthält keine Zutaten.</p>
@@ -66,13 +72,16 @@ function GroupedItems({
     else groups.set(category, [item])
   }
 
+  const CategoryHeading = preview ? 'h5' : 'h4'
   return (
     <div className="mt-4 space-y-3">
       {[...groups]
         .sort(([a], [b]) => a.localeCompare(b, 'de-CH'))
         .map(([category, group]) => (
           <div key={category}>
-            <h4 className="border-b pb-1 text-sm font-semibold text-stone-700">{category}</h4>
+            <CategoryHeading className="border-b pb-1 text-sm font-semibold text-stone-700">
+              {category}
+            </CategoryHeading>
             <ul className="divide-y">
               {group
                 .sort(
@@ -92,7 +101,8 @@ function GroupedItems({
                       </p>
                       {item.amount_override !== null && (
                         <p className="text-sm text-stone-600">
-                          Manuell angepasst · Berechnet: {item.amount} {item.unit}
+                          {preview ? 'Manuelle Menge bleibt erhalten' : 'Manuell angepasst'} ·
+                          Berechnet: {item.amount} {item.unit}
                         </p>
                       )}
                     </div>
@@ -132,6 +142,18 @@ function OverrideEditor({ list, close }: { list: ShoppingList; close: () => void
     resolver: zodResolver(overrideSchema),
     defaultValues: { amounts: savedAmounts },
   })
+
+  const amounts = useWatch({ control, name: 'amounts' })
+  const currentItems = new Map(list.items.map((item) => [itemKey(item), item]))
+  const hasUnsavedAmounts = originalItems.some((item) => {
+    const key = itemKey(item)
+    const current = currentItems.get(key)
+    // After an uncertain outcome the refetched row can already contain the draft.
+    const saved =
+      failures[key]?.blocked && current ? (current.amount_override ?? '') : savedAmounts[key]
+    return comparableAmount(amounts[key]) !== comparableAmount(saved)
+  })
+  const { allowNavigation, confirmDiscard } = useUnsavedChanges(hasUnsavedAmounts)
 
   useLayoutEffect(() => {
     form.current?.querySelector('input')?.focus()
@@ -183,11 +205,10 @@ function OverrideEditor({ list, close }: { list: ShoppingList; close: () => void
       focusFailure.current = true
       setFailures(remaining)
     } else {
+      allowNavigation()
       close()
     }
   }
-
-  const currentItems = new Map(list.items.map((item) => [itemKey(item), item]))
 
   return (
     <form
@@ -265,7 +286,7 @@ function OverrideEditor({ list, close }: { list: ShoppingList; close: () => void
           variant="ghost"
           className="min-h-11"
           disabled={isSubmitting}
-          onClick={close}
+          onClick={() => (hasUnsavedAmounts ? confirmDiscard(close) : close())}
         >
           Abbrechen
         </Button>
@@ -274,24 +295,82 @@ function OverrideEditor({ list, close }: { list: ShoppingList; close: () => void
   )
 }
 
+type PreviewChange =
+  | { type: 'added' | 'removed'; item: ShoppingItem }
+  | { type: 'changed'; item: ShoppingItem; previousAmount: string }
+
+function previewChanges(saved: ShoppingItem[], upcoming: ShoppingItem[]) {
+  const remaining = new Map(saved.map((item) => [itemKey(item), item]))
+  const changes: PreviewChange[] = []
+  for (const item of upcoming) {
+    const key = itemKey(item)
+    const previous = remaining.get(key)
+    remaining.delete(key)
+    if (!previous) {
+      changes.push({ type: 'added', item })
+    } else if (comparableAmount(previous.amount) !== comparableAmount(item.amount)) {
+      changes.push({ type: 'changed', item, previousAmount: previous.amount })
+    }
+  }
+  for (const item of remaining.values()) changes.push({ type: 'removed', item })
+  return changes
+}
+
+function PreviewChanges({ changes }: { changes: PreviewChange[] }) {
+  return (
+    <div className="mt-3">
+      <h4 className="font-semibold">Änderungen der berechneten Mengen</h4>
+      {!changes.length ? (
+        <p className="mt-1 text-sm text-stone-600">Keine Änderungen der berechneten Mengen.</p>
+      ) : (
+        <ul className="mt-1 divide-y">
+          {changes.map((change) => {
+            const { item } = change
+            const label =
+              change.type === 'added'
+                ? 'Hinzugefügt'
+                : change.type === 'removed'
+                  ? 'Entfernt'
+                  : 'Menge geändert'
+            return (
+              <li key={itemKey(item)} className="py-2">
+                <p className="break-words font-medium">{item.ingredient_name}</p>
+                <p className="break-words text-sm tabular-nums">
+                  {label}: {change.type === 'changed' && `${change.previousAmount} ${item.unit} → `}
+                  {item.amount} {item.unit}
+                </p>
+                {change.type === 'changed' && item.amount_override !== null && (
+                  <p className="break-words text-sm text-stone-600">
+                    Manuelle Menge bleibt erhalten: {item.amount_override} {item.unit}
+                  </p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function Regeneration({
-  camp,
+  list,
   editing,
   onBusyChange,
 }: {
-  camp: number
+  list: ShoppingList
   editing: boolean
   onBusyChange: (busy: boolean) => void
 }) {
   const heading = useId()
-  const request = useShoppingPreview(camp)
-  const generate = useGenerateShoppingList(camp)
-  const [preview, setPreview] = useState<ShoppingPreview>()
+  const request = useShoppingPreview(list.camp_id)
+  const generate = useGenerateShoppingList(list.camp_id)
+  const [staged, setStaged] = useState<{ preview: ShoppingPreview; changes: PreviewChange[] }>()
   const [confirmed, setConfirmed] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const previewHeading = useRef<HTMLHeadingElement>(null)
   const restoreFocus = useRef(false)
-  const busy = !!preview || request.isPending || generate.isPending
+  const busy = !!staged || request.isPending || generate.isPending
   useLayoutEffect(() => onBusyChange(busy), [busy, onBusyChange])
 
   const conflict = isShoppingConflict(generate.error)
@@ -305,17 +384,17 @@ function Regeneration({
         : shoppingError(generate.error, 'Die Neugenerierung konnte nicht gespeichert werden.')
 
   useLayoutEffect(() => {
-    if (preview) {
+    if (staged) {
       previewHeading.current?.focus()
     } else if (restoreFocus.current) {
       restoreFocus.current = false
       trigger.current?.focus()
     }
-  }, [preview])
+  }, [staged])
 
   function closePreview() {
     restoreFocus.current = true
-    setPreview(undefined)
+    setStaged(undefined)
   }
 
   function loadPreview() {
@@ -323,14 +402,14 @@ function Regeneration({
     request.mutate(undefined, {
       onSuccess: (next) => {
         setConfirmed(false)
-        setPreview(next)
+        setStaged({ preview: next, changes: previewChanges(list.items, next.items) })
       },
     })
   }
 
-  function savePreview(staged: ShoppingPreview) {
+  function savePreview(preview: ShoppingPreview) {
     generate.mutate(
-      { revision: staged.revision, confirm_removals: confirmed },
+      { revision: preview.revision, confirm_removals: confirmed },
       {
         onSuccess: closePreview,
         onError: (error) => {
@@ -345,9 +424,9 @@ function Regeneration({
     )
   }
 
-  if (!preview)
+  if (!staged)
     return (
-      <div className="mt-4 space-y-2">
+      <div className="space-y-2">
         {saveProblem && (
           <p role="alert" className="text-red-700">
             {saveProblem}
@@ -363,6 +442,7 @@ function Regeneration({
         <Button
           ref={trigger}
           type="button"
+          className="min-h-11 whitespace-normal"
           disabled={editing || request.isPending || generate.isPending}
           onClick={loadPreview}
         >
@@ -375,22 +455,20 @@ function Regeneration({
       </div>
     )
 
+  const { preview, changes } = staged
   const removals = preview.removed_overrides
   return (
-    <section aria-labelledby={heading} className="mt-5 border-l-2 border-forest/30 pl-4">
+    <section aria-labelledby={heading} className="border-l-2 border-forest/30 pl-3 sm:pl-4">
       <h3 id={heading} ref={previewHeading} tabIndex={-1} className="font-bold">
         Vorschau der Neugenerierung
       </h3>
-      <GroupedItems items={preview.items} />
+      <PreviewChanges changes={changes} />
       {!!removals.length && (
         <div className="mt-4 space-y-2 border-t border-red-200 pt-3">
           <h4 className="font-semibold text-red-700">Entfallende manuelle Anpassungen</h4>
           <ul className="divide-y">
             {removals.map((item) => (
-              <li
-                key={`${item.ingredient_id}:${item.unit}`}
-                className="grid grid-cols-2 items-baseline gap-x-4 py-2"
-              >
+              <li key={itemKey(item)} className="grid grid-cols-2 items-baseline gap-x-4 py-2">
                 <span className="min-w-0 break-words">{item.ingredient_name}</span>
                 <span className="min-w-0 break-words text-right tabular-nums">
                   {item.amount_override} {item.unit}
@@ -398,10 +476,10 @@ function Regeneration({
               </li>
             ))}
           </ul>
-          <label className="flex gap-2">
+          <label className="flex min-h-11 items-center gap-2">
             <input
               type="checkbox"
-              className="accent-forest"
+              className="size-4 shrink-0 accent-forest"
               checked={confirmed}
               disabled={generate.isPending}
               onChange={(event) => setConfirmed(event.target.checked)}
@@ -418,6 +496,7 @@ function Regeneration({
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"
+          className="min-h-11 whitespace-normal"
           disabled={generate.isPending || (removals.length > 0 && !confirmed)}
           onClick={() => savePreview(preview)}
         >
@@ -426,28 +505,26 @@ function Regeneration({
         <Button
           type="button"
           variant="outline"
+          className="min-h-11"
           disabled={generate.isPending}
           onClick={closePreview}
         >
           Abbrechen
         </Button>
       </div>
+      <div className="mt-4 border-t pt-3">
+        <h4 className="font-semibold">Vollständige Vorschau</h4>
+        <GroupedItems items={preview.items} preview />
+      </div>
     </section>
   )
 }
 
-function InitialGeneration({ camp, name }: { camp: number; name: string }) {
+function InitialGeneration({ camp }: { camp: number }) {
   const menu = useCampMenu(String(camp))
   const generate = useGenerateShoppingList(camp)
   return (
-    <section className="border-t pt-5">
-      <h2 className="text-xl font-bold">{name}</h2>
-      <Link
-        className="mt-2 inline-block font-semibold text-forest underline"
-        to={`/camps/${camp}/menu`}
-      >
-        Menüplan ansehen →
-      </Link>
+    <div>
       {menu.isLoading ? (
         <p role="status" className="mt-2">
           Menüplan wird geladen …
@@ -469,6 +546,7 @@ function InitialGeneration({ camp, name }: { camp: number; name: string }) {
           )}
           <Button
             type="button"
+            className="min-h-11 whitespace-normal"
             disabled={generate.isPending}
             onClick={() => generate.mutate({ confirm_removals: false })}
           >
@@ -476,20 +554,26 @@ function InitialGeneration({ camp, name }: { camp: number; name: string }) {
           </Button>
         </div>
       )}
-    </section>
+    </div>
   )
 }
 
 export function ShoppingListsPage() {
+  const campHeading = useId()
   const lists = useShoppingLists()
   const camps = useCamps()
   const [params, setParams] = useSearchParams()
   const selected = params.get('camp') ?? ''
   const camp = camps.data?.find(({ id }) => String(id) === selected)
   const missingCamp = !!selected && !camp && camps.isSuccess
-  const shown = selected
-    ? lists.data?.filter(({ camp_id }) => String(camp_id) === selected)
-    : lists.data
+  const shown = missingCamp
+    ? []
+    : selected
+      ? lists.data?.filter(({ camp_id }) => String(camp_id) === selected)
+      : lists.data
+  const selectedList = selected ? shown?.[0] : undefined
+  const selectedCampId = camp?.id ?? selectedList?.camp_id
+  const selectedCampName = camp?.name ?? selectedList?.camp_name
 
   return (
     <>
@@ -498,6 +582,7 @@ export function ShoppingListsPage() {
         <Field label="Lager">
           <Select
             value={camp || missingCamp ? selected : ''}
+            className="min-h-11"
             disabled={camps.isLoading || camps.isError}
             onChange={(event) => {
               const value = event.target.value
@@ -516,6 +601,14 @@ export function ShoppingListsPage() {
         {camps.isError && <p role="alert">Lager konnten nicht geladen werden.</p>}
         {missingCamp && <p role="alert">Dieses Lager wurde nicht gefunden.</p>}
       </div>
+      {selectedCampId !== undefined && (
+        <div className="mb-5">
+          <h2 id={campHeading} className="text-xl font-bold">
+            {selectedCampName}
+          </h2>
+          <CampNavigation campId={selectedCampId} section="shopping" />
+        </div>
+      )}
       {lists.isLoading ? (
         <p role="status">Einkaufslisten werden geladen …</p>
       ) : lists.isError ? (
@@ -523,11 +616,13 @@ export function ShoppingListsPage() {
       ) : (
         <div className="space-y-6">
           {!shown?.length && <p>Noch keine Einkaufslisten vorhanden.</p>}
-          {camp && !shown?.length && (
-            <InitialGeneration key={camp.id} camp={camp.id} name={camp.name} />
-          )}
+          {camp && !shown?.length && <InitialGeneration key={camp.id} camp={camp.id} />}
           {shown?.map((list) => (
-            <SavedList key={list.id} list={list} />
+            <SavedList
+              key={`${selected}:${list.id}`}
+              list={list}
+              campHeading={selected ? campHeading : undefined}
+            />
           ))}
         </div>
       )}
@@ -535,7 +630,7 @@ export function ShoppingListsPage() {
   )
 }
 
-function SavedList({ list }: { list: ShoppingList }) {
+function SavedList({ list, campHeading }: { list: ShoppingList; campHeading?: string }) {
   const heading = useId()
   const [editing, setEditing] = useState(false)
   const [regenerating, setRegenerating] = useState(false)
@@ -550,25 +645,40 @@ function SavedList({ list }: { list: ShoppingList }) {
   }, [editing])
 
   return (
-    <section aria-labelledby={heading} className="border-t pt-5">
-      <h2 id={heading} className="text-xl font-bold">
-        {list.camp_name}
-      </h2>
-      <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
-        <p className="text-stone-600">
-          Letzte Generierung:{' '}
-          <time dateTime={list.generated_at}>
-            {new Date(list.generated_at).toLocaleString('de-CH')}
-          </time>
-        </p>
-        <p className={`font-semibold ${list.is_stale ? 'text-red-700' : 'text-forest'}`}>
-          {list.is_stale ? 'Veraltet – bitte neu generieren.' : 'Aktuell'}
-        </p>
-        <Link className="font-semibold text-forest underline" to={`/camps/${list.camp_id}/menu`}>
-          Menüplan ansehen →
-        </Link>
+    <section
+      aria-labelledby={campHeading ?? heading}
+      className={campHeading ? '' : 'border-t pt-5'}
+    >
+      {!campHeading && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4">
+          <h2 id={heading} className="text-xl font-bold">
+            {list.camp_name}
+          </h2>
+          <Link
+            className="inline-flex min-h-11 items-center font-semibold text-forest underline"
+            to={`/camps/${list.camp_id}/menu`}
+          >
+            Menüplan ansehen →
+          </Link>
+        </div>
+      )}
+      <div className="space-y-3 rounded-lg border bg-stone-50 p-3 sm:p-4">
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+          <p className={`font-semibold ${list.is_stale ? 'text-red-700' : 'text-forest'}`}>
+            {list.is_stale ? 'Veraltet – Aktualisierung nötig.' : 'Aktuell'}
+          </p>
+          <p className="text-stone-600">
+            Letzte Generierung:{' '}
+            <time dateTime={list.generated_at}>
+              {new Date(list.generated_at).toLocaleString('de-CH')}
+            </time>
+          </p>
+        </div>
+        <Regeneration list={list} editing={editing} onBusyChange={setRegenerating} />
       </div>
-      <h3 className="sr-only">Gespeicherte Zutaten</h3>
+      <h3 className="mt-5 font-bold">
+        {list.is_stale ? 'Mengen der zuletzt gespeicherten Version' : 'Gespeicherte Mengen'}
+      </h3>
       {editing ? (
         <OverrideEditor
           list={list}
@@ -592,7 +702,6 @@ function SavedList({ list }: { list: ShoppingList }) {
           <GroupedItems items={list.items} />
         </>
       )}
-      <Regeneration camp={list.camp_id} editing={editing} onBusyChange={setRegenerating} />
     </section>
   )
 }

@@ -1,4 +1,12 @@
-import { lazy, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react'
 import {
   MutationCache,
   QueryCache,
@@ -9,10 +17,19 @@ import {
 } from '@tanstack/react-query'
 import { renewSession, SessionUnavailable } from './lib/api'
 import axios from 'axios'
-import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import {
+  createBrowserRouter,
+  createRoutesFromElements,
+  Navigate,
+  Outlet,
+  Route,
+  RouterProvider,
+  type RouterProviderProps,
+} from 'react-router-dom'
+import { UnsavedChangesProvider } from './hooks/unsaved-changes'
 import { AuthProvider, useAuth } from './lib/auth'
 import { ToastProvider, useToast } from './lib/toast'
-import { ErrorBoundary } from './components/ErrorBoundary'
+import { ErrorBoundary, ErrorPage } from './components/ErrorBoundary'
 import { Layout, Footer } from './components/Layout'
 import { supabase } from './lib/supabase'
 import { AuthPage } from './pages/AuthPage'
@@ -183,55 +200,67 @@ function ConfigurationError() {
   )
 }
 
+const routes = createRoutesFromElements(
+  <Route errorElement={<ErrorPage />}>
+    <Route path="/impressum" element={<LegalPage privacy={false} />} />
+    <Route path="/datenschutz" element={<LegalPage privacy />} />
+    {supabase ? (
+      <Route element={<Providers />}>
+        <Route
+          path="/login"
+          element={
+            <GuestRoute>
+              <AuthPage key="login" register={false} />
+            </GuestRoute>
+          }
+        />
+        <Route
+          path="/register"
+          element={
+            <GuestRoute>
+              <AuthPage key="register" register />
+            </GuestRoute>
+          }
+        />
+        <Route element={<ProtectedRoute />}>
+          <Route
+            element={
+              <UnsavedChangesProvider>
+                <Layout />
+              </UnsavedChangesProvider>
+            }
+          >
+            <Route index element={<Dashboard />} />
+            <Route path="/camps" element={<CampsPage />} />
+            <Route path="/camps/new" element={<CampForm />} />
+            <Route path="/camps/:id/edit" element={<CampEditPage />} />
+            <Route path="/menus" element={<MenuIndexPage />} />
+            <Route path="/camps/:id/menu" element={<MenuPage />} />
+            <Route path="/recipes" element={<RecipesPage />} />
+            <Route path="/recipes/new" element={<RecipeForm />} />
+            <Route path="/recipes/:id" element={<RecipeViewPage />} />
+            <Route path="/recipes/:id/edit" element={<RecipeEditPage />} />
+            <Route path="/shopping-lists" element={<ShoppingListsPage />} />
+          </Route>
+        </Route>
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    ) : (
+      <Route path="*" element={<ConfigurationError />} />
+    )}
+  </Route>,
+)
+
 export function App() {
+  const [router, setRouter] = useState<RouterProviderProps['router'] | null>(null)
+  useLayoutEffect(() => {
+    const next = createBrowserRouter(routes)
+    setRouter(next)
+    return () => next.dispose()
+  }, [])
   return (
     <ErrorBoundary>
-      <ToastProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/impressum" element={<LegalPage privacy={false} />} />
-            <Route path="/datenschutz" element={<LegalPage privacy />} />
-            {supabase ? (
-              <Route element={<Providers />}>
-                <Route
-                  path="/login"
-                  element={
-                    <GuestRoute>
-                      <AuthPage key="login" register={false} />
-                    </GuestRoute>
-                  }
-                />
-                <Route
-                  path="/register"
-                  element={
-                    <GuestRoute>
-                      <AuthPage key="register" register />
-                    </GuestRoute>
-                  }
-                />
-                <Route element={<ProtectedRoute />}>
-                  <Route element={<Layout />}>
-                    <Route index element={<Dashboard />} />
-                    <Route path="/camps" element={<CampsPage />} />
-                    <Route path="/camps/new" element={<CampForm />} />
-                    <Route path="/camps/:id/edit" element={<CampEditPage />} />
-                    <Route path="/menus" element={<MenuIndexPage />} />
-                    <Route path="/camps/:id/menu" element={<MenuPage />} />
-                    <Route path="/recipes" element={<RecipesPage />} />
-                    <Route path="/recipes/new" element={<RecipeForm />} />
-                    <Route path="/recipes/:id" element={<RecipeViewPage />} />
-                    <Route path="/recipes/:id/edit" element={<RecipeEditPage />} />
-                    <Route path="/shopping-lists" element={<ShoppingListsPage />} />
-                  </Route>
-                </Route>
-                <Route path="*" element={<NotFound />} />
-              </Route>
-            ) : (
-              <Route path="*" element={<ConfigurationError />} />
-            )}
-          </Routes>
-        </BrowserRouter>
-      </ToastProvider>
+      <ToastProvider>{router && <RouterProvider router={router} />}</ToastProvider>
     </ErrorBoundary>
   )
 }

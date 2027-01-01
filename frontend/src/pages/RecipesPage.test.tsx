@@ -3,9 +3,10 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, expect, it, vi } from 'vitest'
-import type { Recipe } from '../lib/contracts'
+import { createMemoryRouter, Outlet, RouterProvider, useLocation } from 'react-router-dom'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { UnsavedChangesProvider } from '@/hooks/unsaved-changes'
+import type { CampMenu, Recipe } from '../lib/contracts'
 import { RecipeEditPage, RecipeForm } from './RecipeForm'
 import { RecipesPage } from './RecipesPage'
 import { RecipeViewPage } from './RecipeViewPage'
@@ -18,9 +19,31 @@ vi.mock('../lib/api', () => ({ api }))
 vi.mock('../lib/auth', () => ({ useAuth: () => ({ session: { user: { id: 'owner' } } }) }))
 vi.mock('../lib/toast', () => ({ useToast: () => toast }))
 
+const dialog = HTMLDialogElement.prototype
+const dialogMethods = ['showModal', 'close'] as const
+const dialogOriginals = dialogMethods.map((method) =>
+  Object.getOwnPropertyDescriptor(dialog, method),
+)
+
+beforeEach(() => {
+  dialogMethods.forEach((method) =>
+    Object.defineProperty(dialog, method, {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = method === 'showModal'
+      },
+    }),
+  )
+})
+
 afterEach(() => {
   cleanup()
   vi.resetAllMocks()
+  dialogMethods.forEach((method, index) => {
+    const descriptor = dialogOriginals[index]
+    if (descriptor) Object.defineProperty(dialog, method, descriptor)
+    else Reflect.deleteProperty(dialog, method)
+  })
 })
 
 const recipe: Recipe = {
@@ -48,20 +71,70 @@ const recipe: Recipe = {
   updated_at: '2026-01-01T10:00:00Z',
 }
 
+const campMenu: CampMenu = {
+  camp: {
+    id: 7,
+    name: 'Sommerlager',
+    start_date: '2027-07-02',
+    end_date: '2027-07-09',
+    headcount: 30,
+  },
+  menu_plan: {
+    id: 8,
+    name: 'Sommerlager',
+    updated_at: recipe.updated_at,
+    entries: [
+      {
+        id: 1,
+        day: 3,
+        meal_type: 'dinner',
+        recipe_id: recipe.id,
+        recipe_title: recipe.title,
+        headcount: 24,
+      },
+      {
+        id: 2,
+        day: 4,
+        meal_type: 'dinner',
+        recipe_id: 4,
+        recipe_title: 'Pasta',
+        headcount: 28,
+      },
+    ],
+  },
+}
+
+function MenuDestination() {
+  const { pathname, search } = useLocation()
+  return <p>{pathname + search}</p>
+}
+
 function open(
   path: string,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) {
+  const router = createMemoryRouter(
+    [
+      {
+        element: (
+          <UnsavedChangesProvider>
+            <Outlet />
+          </UnsavedChangesProvider>
+        ),
+        children: [
+          { path: '/recipes', element: <RecipesPage /> },
+          { path: '/recipes/new', element: <RecipeForm /> },
+          { path: '/recipes/:id', element: <RecipeViewPage /> },
+          { path: '/recipes/:id/edit', element: <RecipeEditPage /> },
+          { path: '/camps/:id/menu', element: <MenuDestination /> },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  )
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/recipes" element={<RecipesPage />} />
-          <Route path="/recipes/new" element={<RecipeForm />} />
-          <Route path="/recipes/:id" element={<RecipeViewPage />} />
-          <Route path="/recipes/:id/edit" element={<RecipeEditPage />} />
-        </Routes>
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
   return userEvent.setup()
@@ -162,12 +235,18 @@ it('keeps a stale draft and its original version until the user explicitly reloa
   expect(screen.getByDisplayValue('Milch')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Änderungen speichern' })).toBeDisabled()
 
+  async function confirmReload() {
+    await user.click(screen.getByRole('button', { name: 'Änderungen verwerfen und neu laden' }))
+    const confirmation = screen.getByRole('dialog', { name: 'Ungespeicherte Änderungen' })
+    await user.click(within(confirmation).getByRole('button', { name: 'Änderungen verwerfen' }))
+  }
+
   api.get.mockRejectedValueOnce(new Error('offline'))
-  await user.click(screen.getByRole('button', { name: 'Änderungen verwerfen und neu laden' }))
+  await confirmReload()
   expect(await screen.findByText(/Eingaben bleiben erhalten/)).toBeTruthy()
   expect(screen.getByDisplayValue('Mein Entwurf')).toBeTruthy()
 
-  await user.click(screen.getByRole('button', { name: 'Änderungen verwerfen und neu laden' }))
+  await confirmReload()
   const reloadedTitle = await screen.findByDisplayValue('Hafermilchsuppe')
   expect(reloadedTitle).toHaveFocus()
   expect(screen.queryByDisplayValue('Milch')).toBeNull()
@@ -216,6 +295,57 @@ it('opens a read-only recipe from its title with portions, quantities and manual
   expect(screen.queryByRole('textbox')).toBeNull()
 })
 
+it('shows the persisted meal date and headcount without scaling the base quantities', async () => {
+  api.get.mockImplementation(async (path: string) => ({
+    data: path === '/camps/7/menu' ? campMenu : recipe,
+  }))
+  const user = open('/recipes/3?camp=7&day=3&meal=dinner&headcount=999')
+
+  await screen.findByText('Geplant für 24 Personen')
+  const meal = screen.getByRole('complementary', { name: 'Geplante Mahlzeit' })
+  expect(meal).toHaveTextContent('Sommerlager')
+  expect(meal).toHaveTextContent('Tag 3')
+  expect(meal).toHaveTextContent('Abendessen')
+  expect(within(meal).getByRole('time')).toHaveAttribute('datetime', '2027-07-04')
+  expect(screen.getByText(/Grundmengen für 4 Rezeptportionen/)).toBeVisible()
+  expect(screen.getByRole('cell', { name: '0.25 l' })).toBeVisible()
+  await user.click(screen.getByRole('link', { name: /Zur Mahlzeit/ }))
+  await screen.findByText('/camps/7/menu?day=3&meal=dinner')
+})
+
+it.each([
+  { day: 4, meal: 'dinner' },
+  { day: 3, meal: 'lunch' },
+])(
+  'keeps the return link for stale meal $day/$meal without claiming a headcount',
+  async ({ day, meal }) => {
+    api.get.mockImplementation(async (path: string) => ({
+      data: path === '/camps/7/menu' ? campMenu : recipe,
+    }))
+    open(`/recipes/3?camp=7&day=${day}&meal=${meal}`)
+
+    await screen.findByText('Dieses Rezept ist dieser Mahlzeit nicht mehr zugewiesen.')
+    expect(screen.queryByText(/Geplant für/)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Zur Mahlzeit/ })).toHaveAttribute(
+      'href',
+      `/camps/7/menu?day=${day}&meal=${meal}`,
+    )
+  },
+)
+
+it('protects the recipe draft when returning to the meal until discard is confirmed', async () => {
+  const user = open('/recipes/new?camp=7&day=3&meal=dinner')
+  await user.type(screen.getByLabelText('Titel'), 'Mein Entwurf')
+  const back = screen.getByRole('link', { name: /Zur Mahlzeit/ })
+  await user.click(back)
+  const confirmation = screen.getByRole('dialog', { name: 'Ungespeicherte Änderungen' })
+  await user.click(within(confirmation).getByRole('button', { name: 'Weiter bearbeiten' }))
+  expect(screen.getByLabelText('Titel')).toHaveValue('Mein Entwurf')
+  await user.click(back)
+  await user.click(within(confirmation).getByRole('button', { name: 'Änderungen verwerfen' }))
+  await screen.findByText('/camps/7/menu?day=3&meal=dinner')
+})
+
 it('warns that missing tags do not imply allergen safety even with no tags', async () => {
   api.get.mockResolvedValue({ data: { ...recipe, allergens: [], dietary_labels: [] } })
   open('/recipes/3')
@@ -248,45 +378,50 @@ it('combines title search and meal filtering', async () => {
   await user.selectOptions(screen.getByLabelText('Mahlzeiten-Typ'), 'dinner')
   await screen.findByRole('heading', { name: 'Milchsuppe' })
   expect(screen.queryByRole('heading', { name: 'Brot' })).toBeNull()
+
+  await user.click(screen.getByRole('button', { name: 'Filter zurücksetzen' }))
+  await screen.findByRole('heading', { name: 'Brot' })
+  expect(screen.getByLabelText('Nach Titel suchen')).toHaveValue('')
+  expect(screen.getByLabelText('Mahlzeiten-Typ')).toHaveValue('')
+})
+
+it('keeps the current results visible while new filters load', async () => {
+  const breakfast: Recipe = { ...recipe, id: 4, title: 'Brot', meal_type: 'breakfast' }
+  let finish!: (result: { data: Recipe[] }) => void
+  const filtered = new Promise<{ data: Recipe[] }>((resolve) => {
+    finish = resolve
+  })
+  api.get.mockResolvedValueOnce({ data: [recipe] }).mockReturnValueOnce(filtered)
+
+  const user = open('/recipes')
+  await screen.findByRole('heading', { name: 'Milchsuppe' })
+  await user.selectOptions(screen.getByLabelText('Mahlzeiten-Typ'), 'breakfast')
+  expect(screen.getByRole('status')).toHaveTextContent('Rezepte werden aktualisiert')
+  expect(screen.getByRole('heading', { name: 'Milchsuppe' })).toBeVisible()
+
+  finish({ data: [breakfast] })
+  await screen.findByRole('heading', { name: 'Brot' })
+  expect(screen.queryByRole('heading', { name: 'Milchsuppe' })).not.toBeInTheDocument()
 })
 
 it('requires confirmation and directs the user to menu plans when deletion is blocked', async () => {
-  const dialog = HTMLDialogElement.prototype
-  const methods = ['showModal', 'close'] as const
-  const originals = methods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
-  methods.forEach((method) =>
-    Object.defineProperty(dialog, method, {
-      configurable: true,
-      value(this: HTMLDialogElement) {
-        this.open = method === 'showModal'
-      },
-    }),
-  )
-  try {
-    api.get.mockResolvedValue({ data: [recipe] })
-    api.delete.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
-    const user = open('/recipes')
-    const remove = await screen.findByRole('button', { name: 'Milchsuppe löschen' })
-    await user.click(remove)
-    const confirmation = screen.getByRole('dialog', { name: 'Rezept löschen?' })
-    await user.click(within(confirmation).getByRole('button', { name: 'Abbrechen' }))
-    expect(api.delete).not.toHaveBeenCalled()
-    await user.click(remove)
-    await user.click(within(confirmation).getByRole('button', { name: 'Rezept löschen' }))
-    const menu = await within(confirmation).findByRole('link', { name: 'Zu den Menüplänen' })
-    expect(menu.getAttribute('href')).toBe('/menus')
-    api.get.mockResolvedValue({ data: [] })
-    api.delete.mockResolvedValueOnce({})
-    await user.click(within(confirmation).getByRole('button', { name: 'Rezept löschen' }))
-    await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: 'Milchsuppe' })).toBeNull()
-      expect(screen.queryByRole('dialog')).toBeNull()
-    })
-  } finally {
-    methods.forEach((method, index) => {
-      const descriptor = originals[index]
-      if (descriptor) Object.defineProperty(dialog, method, descriptor)
-      else Reflect.deleteProperty(dialog, method)
-    })
-  }
+  api.get.mockResolvedValue({ data: [recipe] })
+  api.delete.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+  const user = open('/recipes')
+  const remove = await screen.findByRole('button', { name: 'Milchsuppe löschen' })
+  await user.click(remove)
+  const confirmation = screen.getByRole('dialog', { name: 'Rezept löschen?' })
+  await user.click(within(confirmation).getByRole('button', { name: 'Abbrechen' }))
+  expect(api.delete).not.toHaveBeenCalled()
+  await user.click(remove)
+  await user.click(within(confirmation).getByRole('button', { name: 'Rezept löschen' }))
+  const menu = await within(confirmation).findByRole('link', { name: 'Zu den Menüplänen' })
+  expect(menu.getAttribute('href')).toBe('/menus')
+  api.get.mockResolvedValue({ data: [] })
+  api.delete.mockResolvedValueOnce({})
+  await user.click(within(confirmation).getByRole('button', { name: 'Rezept löschen' }))
+  await waitFor(() => {
+    expect(screen.queryByRole('heading', { name: 'Milchsuppe' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
 })

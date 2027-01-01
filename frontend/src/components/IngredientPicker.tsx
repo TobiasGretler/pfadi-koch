@@ -66,11 +66,15 @@ export function IngredientPicker({
       <label className="text-sm font-semibold" htmlFor={id}>
         Zutat
       </label>
+      <p id={`${id}-help`} className="text-sm text-stone-600">
+        Bestehende Zutat aus dem Katalog wählen
+      </p>
       <Input
         id={id}
         ref={input}
         role="combobox"
         aria-expanded={open}
+        aria-describedby={`${id}-help`}
         aria-autocomplete="list"
         aria-controls={open ? `${id}-options` : undefined}
         aria-activedescendant={activeId}
@@ -121,6 +125,15 @@ export function IngredientPicker({
           }
         }}
       />
+      {selected && (
+        <button
+          type="button"
+          className="mt-2 text-sm font-semibold text-forest underline"
+          onClick={() => onSelect(null)}
+        >
+          Neue Zutat erfassen
+        </button>
+      )}
       {open && (
         <div
           className="absolute z-10 w-full rounded-lg border bg-white p-2 text-sm shadow-lg"
@@ -165,11 +178,6 @@ export function IngredientPicker({
             {items.length > pageSize && (
               <button type="button" onClick={() => page(offset + pageSize)}>
                 Weiter
-              </button>
-            )}
-            {selected && (
-              <button type="button" onClick={() => onSelect(null)}>
-                Neue Zutat
               </button>
             )}
           </div>

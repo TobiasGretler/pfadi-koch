@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { NotebookDocument, NotebookHeader, NotebookSection } from '@/components/NotebookDocument'
 import {
   allergenLabels,
@@ -9,9 +9,13 @@ import {
 } from '@/components/RecipeDocument'
 import { Button } from '@/components/ui/button'
 import { recipeErrorStatus, useRecipe } from '../hooks/recipes'
+import { useCampMenu } from '../hooks/resources'
+import { people } from '../lib/format'
+import { campMenuHref, readMealContext } from '../lib/meal-context'
 import { mealLabels } from '../lib/validation'
 
 const quantity = new Intl.NumberFormat('de-CH', { maximumFractionDigits: 3 })
+const calendarDate = new Intl.DateTimeFormat('de-CH', { dateStyle: 'full', timeZone: 'UTC' })
 
 function RecipeBadges<Value extends string>({
   title,
@@ -48,11 +52,29 @@ function RecipeBadges<Value extends string>({
 
 export function RecipeViewPage() {
   const { id = '' } = useParams()
+  const [search] = useSearchParams()
+  const context = readMealContext(search)
   const recipe = useRecipe(id)
   const data = recipe.data
+  const menu = useCampMenu(context?.campId ?? '')
+  const entry =
+    context && data && !menu.isFetching && !menu.isError
+      ? menu.data?.menu_plan?.entries.find(
+          (item) =>
+            item.day === context.day &&
+            item.meal_type === context.mealType &&
+            item.recipe_id === data.id,
+        )
+      : undefined
+  const camp = menu.data?.camp
+  const date =
+    entry && camp ? new Date(Date.parse(camp.start_date) + (entry.day - 1) * 86_400_000) : null
 
   return (
-    <NotebookDocument backTo="/recipes" backLabel="Rezepte">
+    <NotebookDocument
+      backTo={context ? campMenuHref(context) : '/recipes'}
+      backLabel={context ? 'Zur Mahlzeit' : 'Rezepte'}
+    >
       {recipe.isPending ? (
         <p role="status">Rezept wird geladen …</p>
       ) : recipe.isError || !data ? (
@@ -63,6 +85,36 @@ export function RecipeViewPage() {
         </p>
       ) : (
         <article>
+          {context && (
+            <aside
+              aria-label="Geplante Mahlzeit"
+              className="mb-4 rounded-lg border bg-stone-50 p-3"
+            >
+              {entry && camp && date ? (
+                <>
+                  <p className="break-words font-semibold">{camp.name}</p>
+                  <p className="mt-1 text-sm text-stone-700">
+                    Tag {entry.day} ·{' '}
+                    <time dateTime={date.toISOString().slice(0, 10)}>
+                      {calendarDate.format(date)}
+                    </time>{' '}
+                    · {mealLabels[entry.meal_type]}
+                  </p>
+                  <p className="mt-1 text-sm font-semibold">
+                    Geplant für {people(entry.headcount)}
+                  </p>
+                </>
+              ) : (
+                <p role="status" className="text-sm text-stone-700">
+                  {menu.isFetching
+                    ? 'Mahlzeit wird geladen …'
+                    : menu.isError
+                      ? 'Die geplante Mahlzeit konnte nicht geprüft werden.'
+                      : 'Dieses Rezept ist dieser Mahlzeit nicht mehr zugewiesen.'}
+                </p>
+              )}
+            </aside>
+          )}
           <NotebookHeader
             title={data.title}
             action={
@@ -98,6 +150,11 @@ export function RecipeViewPage() {
             )}
           </NotebookHeader>
           <NotebookSection id="recipe-ingredients" title="Zutaten">
+            <p className="text-sm text-stone-600">
+              Grundmengen für {data.base_servings}{' '}
+              {data.base_servings === 1 ? 'Rezeptportion' : 'Rezeptportionen'}, nicht auf eine
+              Mahlzeit umgerechnet.
+            </p>
             <table aria-labelledby="recipe-ingredients" className="w-full text-sm">
               <thead className="border-b text-stone-600">
                 <tr>
@@ -105,7 +162,7 @@ export function RecipeViewPage() {
                     Zutat
                   </th>
                   <th scope="col" className="py-2 text-right font-semibold">
-                    Menge
+                    Grundmenge
                   </th>
                 </tr>
               </thead>

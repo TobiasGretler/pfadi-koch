@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom'
+import { UnsavedChangesProvider } from '@/hooks/unsaved-changes'
 import { CampEditPage, CampForm } from './CampForm'
 import { CampsPage } from './CampsPage'
 
@@ -29,15 +30,26 @@ const camp = {
 
 function open(path = '/camps') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const router = createMemoryRouter(
+    [
+      {
+        element: (
+          <UnsavedChangesProvider>
+            <Outlet />
+          </UnsavedChangesProvider>
+        ),
+        children: [
+          { path: '/camps', element: <CampsPage /> },
+          { path: '/camps/new', element: <CampForm /> },
+          { path: '/camps/:id/edit', element: <CampEditPage /> },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  )
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/camps" element={<CampsPage />} />
-          <Route path="/camps/new" element={<CampForm />} />
-          <Route path="/camps/:id/edit" element={<CampEditPage />} />
-        </Routes>
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
   return userEvent.setup()
@@ -65,7 +77,15 @@ it('loads an existing camp, rejects a reversed date range, and saves the correct
   })
   const user = open()
   await user.click(await screen.findByRole('link', { name: 'Lager bearbeiten' }))
-  const form = within(await screen.findByRole('form', { name: 'Lager bearbeiten' }))
+  const editor = await screen.findByRole('form', { name: 'Lager bearbeiten' })
+  const form = within(editor)
+  expect(form.getByText('Sola')).toBeVisible()
+  const navigation = within(form.getByRole('navigation', { name: 'Lagerbereich' }))
+  expect(navigation.getByRole('link', { name: 'Menüplan' })).toHaveAttribute(
+    'href',
+    '/camps/3/menu',
+  )
+  expect(navigation.getByText('Lagerdetails')).toHaveAttribute('aria-current', 'page')
   const end = form.getByLabelText('Enddatum')
   expect(end).toHaveAccessibleDescription(/verschiebt auch die geplanten Mahlzeiten/)
   expect(form.getByLabelText('Anzahl Personen')).toHaveValue(32)

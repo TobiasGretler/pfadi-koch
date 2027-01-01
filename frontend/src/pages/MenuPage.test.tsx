@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import { UnsavedChangesProvider } from '@/hooks/unsaved-changes'
 import type { components } from '../types/api'
 import { MenuPage } from './MenuPage'
 
@@ -12,9 +13,31 @@ vi.mock('../lib/api', () => ({ api }))
 vi.mock('../lib/auth', () => ({ useAuth: () => ({ session: { user: { id: 'owner' } } }) }))
 vi.mock('../lib/toast', () => ({ useToast: () => vi.fn() }))
 
+const dialogMethods = ['showModal', 'close'] as const
+const dialogPrototype = HTMLDialogElement.prototype
+const originalDialogMethods = dialogMethods.map((method) =>
+  Object.getOwnPropertyDescriptor(dialogPrototype, method),
+)
+beforeAll(() => {
+  for (const method of dialogMethods) {
+    Object.defineProperty(dialogPrototype, method, {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = method === 'showModal'
+      },
+    })
+  }
+})
 afterEach(() => {
   cleanup()
   vi.resetAllMocks()
+})
+afterAll(() => {
+  dialogMethods.forEach((method, index) => {
+    const original = originalDialogMethods[index]
+    if (original) Object.defineProperty(dialogPrototype, method, original)
+    else Reflect.deleteProperty(dialogPrototype, method)
+  })
 })
 
 const camp = {
@@ -41,27 +64,47 @@ const recipes = [
   { id: 7, title: 'Pasta', meal_type: 'dinner' },
 ]
 
-function open() {
+function open(initialEntries = ['/camps/9/menu']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const router = createMemoryRouter(
+    [
+      {
+        path: '/camps/:id/menu',
+        element: (
+          <UnsavedChangesProvider>
+            <MenuPage />
+          </UnsavedChangesProvider>
+        ),
+      },
+      { path: '/camps', element: <h1>Deine Lager</h1> },
+    ],
+    { initialEntries },
+  )
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/camps/9/menu']}>
-        <Routes>
-          <Route path="/camps/:id/menu" element={<MenuPage />} />
-        </Routes>
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return userEvent.setup()
+  return { user: userEvent.setup(), router }
 }
 
-it('creates the plan and displays all five slots for all eight inclusive days, including a DST change', async () => {
+it('creates a plan only on request, opens the first slot and still shows all inclusive dates across DST', async () => {
   const eightDayCamp = { ...camp, end_date: '2027-04-03' }
-  api.get.mockResolvedValue({ data: { camp: eightDayCamp, menu_plan: null } })
+  api.get.mockImplementation(async (path: string) => ({
+    data: path === '/recipes' ? [] : { camp: eightDayCamp, menu_plan: null },
+  }))
   api.post.mockResolvedValue({ data: { camp: eightDayCamp, menu_plan: menu } })
-  const user = open()
-  await user.click(await screen.findByRole('button', { name: 'Menüplan erstellen' }))
-  const lastDay = await screen.findByRole('region', { name: /Tag 8.*3\. April/ })
+  const { user } = open()
+  const start = await screen.findByRole('button', { name: 'Erste Mahlzeit planen' })
+  expect(api.post).not.toHaveBeenCalled()
+  await user.click(start)
+  const firstDay = await screen.findByRole('region', { name: /Tag 1.*27\. März/ })
+  const createRecipe = within(firstDay).getByRole('link', { name: 'Rezept erstellen' })
+  expect(createRecipe.getAttribute('href')).toBe('/recipes/new?camp=9&day=1&meal=breakfast')
+  expect(api.patch).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+  await user.click(screen.getByRole('button', { name: 'Gesamtansicht' }))
+  const lastDay = screen.getByRole('region', { name: /Tag 8.*3\. April/ })
   expect(screen.getAllByRole('region')).toHaveLength(8)
   expect(screen.queryByRole('navigation', { name: 'Lagertage im Menüplan' })).toBeNull()
   for (const label of ['Frühstück', 'Znüni', 'Mittagessen', 'Zvieri', 'Abendessen']) {
@@ -77,7 +120,8 @@ it('creates the plan and displays all five slots for all eight inclusive days, i
   expect(screen.getByRole('button', { name: 'Frühstück planen' })).toBeTruthy()
   expect(api.post).toHaveBeenCalledTimes(1)
   expect(api.post).toHaveBeenCalledWith('/camps/9/menu')
-  expect(screen.getByRole('link', { name: 'Einkaufsliste öffnen' }).getAttribute('href')).toBe(
+  const campNav = within(screen.getByRole('navigation', { name: 'Lagerbereich' }))
+  expect(campNav.getByRole('link', { name: 'Einkaufsliste' }).getAttribute('href')).toBe(
     '/shopping-lists?camp=9',
   )
 })
@@ -86,7 +130,7 @@ it('pages long camps in the overview and jumps directly to the last date in the 
   api.get.mockResolvedValue({
     data: { camp: { ...camp, end_date: '2037-03-29' }, menu_plan: menu },
   })
-  const user = open()
+  const { user } = open()
   await screen.findByRole('region', { name: /Tag 1 ·/ })
   expect(screen.getAllByRole('region')).toHaveLength(31)
   expect(screen.getByRole('region', { name: /Tag 31 ·/ })).toBeTruthy()
@@ -131,7 +175,7 @@ it('assigns a differently typed recipe to a chosen day, updates its headcount, a
   api.delete.mockResolvedValue({
     data: { camp, menu_plan: { ...menu, updated_at: '2027-03-20T09:30:00Z' } },
   })
-  const user = open()
+  const { user } = open()
   await user.click(await screen.findByRole('button', { name: 'Tagesansicht' }))
   fireEvent.change(screen.getByLabelText('Lagertag'), { target: { value: '2027-03-28' } })
   expect(screen.queryByRole('region', { name: /Tag 1/ })).toBeNull()
@@ -140,15 +184,17 @@ it('assigns a differently typed recipe to a chosen day, updates its headcount, a
   const cancel = screen.getByRole('button', { name: 'Abbrechen' })
   expect(document.activeElement).toBe(cancel)
   finishLoadingRecipes(recipeResponse)
-  const readyRecipe = await screen.findByLabelText('Rezept')
-  expect(document.activeElement).toBe(readyRecipe)
+  const search = await screen.findByRole('searchbox', { name: 'Rezepte nach Titel suchen' })
+  expect(document.activeElement).toBe(search)
 
   await user.click(cancel)
   const planBreakfast = within(day).getByRole('button', { name: 'Frühstück planen' })
   expect(document.activeElement).toBe(planBreakfast)
   await user.keyboard('{Enter}')
   const recipeField = await screen.findByLabelText('Rezept')
-  expect(document.activeElement).toBe(recipeField)
+  expect(document.activeElement).toBe(
+    screen.getByRole('searchbox', { name: 'Rezepte nach Titel suchen' }),
+  )
   const count = screen.getByLabelText('Anzahl Personen') as HTMLInputElement
   expect(count.value).toBe('24')
   await user.click(screen.getByRole('button', { name: 'Zuweisung speichern' }))
@@ -165,7 +211,7 @@ it('assigns a differently typed recipe to a chosen day, updates its headcount, a
   await user.type(count, '18')
   await user.click(screen.getByRole('button', { name: 'Zuweisung speichern' }))
   expect((await within(day).findByRole('link', { name: 'Pasta' })).getAttribute('href')).toBe(
-    '/recipes/7',
+    '/recipes/7?camp=9&day=2&meal=breakfast',
   )
   expect(within(day).getByText('18 Personen')).toBeTruthy()
   expect(api.patch).toHaveBeenNthCalledWith(
@@ -202,11 +248,11 @@ it('assigns a differently typed recipe to a chosen day, updates its headcount, a
   expect(within(day).queryByRole('link', { name: 'Pasta' })).toBeNull()
 })
 
-it('blocks switching views, days, and slots until the draft is saved or cancelled', async () => {
+it('guards view, day, slot, cancel, and route changes while preserving a kept draft', async () => {
   api.get.mockImplementation(async (path: string) => ({
     data: path === '/recipes' ? recipes : { camp, menu_plan: menu },
   }))
-  const user = open()
+  const { user, router } = open(['/camps', '/camps/9/menu'])
   await user.click(await screen.findByRole('button', { name: 'Tagesansicht' }))
   await user.click(screen.getByRole('button', { name: 'Frühstück planen' }))
   const recipeField = (await screen.findByLabelText('Rezept')) as HTMLSelectElement
@@ -215,24 +261,39 @@ it('blocks switching views, days, and slots until the draft is saved or cancelle
   await user.clear(count)
   await user.type(count, '18')
 
-  await user.click(screen.getByRole('button', { name: 'Gesamtansicht' }))
-  await user.click(screen.getByRole('button', { name: 'Nächster Tag' }))
+  async function keepDraft() {
+    const dialog = screen.getByRole('dialog', { name: 'Ungespeicherte Änderungen' })
+    const keep = within(dialog).getByRole('button', { name: 'Weiter bearbeiten' })
+    expect(document.activeElement).toBe(keep)
+    await user.click(keep)
+    expect(recipeField.value).toBe('7')
+    expect(count.value).toBe('18')
+  }
+  for (const name of ['Gesamtansicht', 'Nächster Tag', 'Mittagessen planen', 'Abbrechen']) {
+    await user.click(screen.getByRole('button', { name }))
+    await keepDraft()
+  }
   const dateField = screen.getByLabelText('Lagertag') as HTMLInputElement
   fireEvent.change(dateField, { target: { value: '2027-03-29' } })
-  await user.click(screen.getByRole('button', { name: 'Mittagessen planen' }))
+  await keepDraft()
+  await act(() => router.navigate(-1))
+  await keepDraft()
+  await act(() => router.navigate('/camps/9/menu?day=3&meal=dinner'))
+  await keepDraft()
   expect(screen.getByRole('region', { name: /^Tag 1 ·/ })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Tagesansicht' }).getAttribute('aria-pressed')).toBe(
     'true',
   )
   expect(dateField.value).toBe(camp.start_date)
-  expect(recipeField.value).toBe('7')
-  expect(count.value).toBe('18')
-  expect(screen.getByRole('status').textContent).toMatch(/Speichere.*brich die Bearbeitung ab/)
   expect(api.patch).not.toHaveBeenCalled()
 
-  await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
-  await user.click(screen.getByRole('button', { name: 'Nächster Tag' }))
-  expect(screen.getByRole('region', { name: /^Tag 2 ·/ })).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Mittagessen planen' }))
+  const dialog = screen.getByRole('dialog', { name: 'Ungespeicherte Änderungen' })
+  await user.click(within(dialog).getByRole('button', { name: 'Änderungen verwerfen' }))
+  expect((screen.getByLabelText('Rezept') as HTMLSelectElement).value).toBe('0')
+  expect(screen.getByRole('link', { name: 'Rezept erstellen' }).getAttribute('href')).toBe(
+    '/recipes/new?camp=9&day=1&meal=lunch',
+  )
 })
 
 it('refreshes a stale delete without deleting the replacement or rebasing the open draft', async () => {
@@ -252,9 +313,11 @@ it('refreshes a stale delete without deleting the replacement or rebasing the op
       menu_plan: { ...menu, updated_at: revision3, entries: [{ ...entry, headcount: 20 }] },
     },
   })
-  const user = open()
+  const { user } = open()
   const day = await screen.findByRole('region', { name: /^Tag 2 ·/ })
-  expect(within(day).getByRole('link', { name: 'Pasta' }).getAttribute('href')).toBe('/recipes/7')
+  expect(within(day).getByRole('link', { name: 'Pasta' }).getAttribute('href')).toBe(
+    '/recipes/7?camp=9&day=2&meal=breakfast',
+  )
   await user.click(within(day).getByRole('button', { name: /^Tag öffnen:/ }))
   await user.click(screen.getByRole('button', { name: 'Frühstück bearbeiten' }))
   const count = (await screen.findByLabelText('Anzahl Personen')) as HTMLInputElement
@@ -290,4 +353,81 @@ it('refreshes a stale delete without deleting the replacement or rebasing the op
     { recipe_id: 7, headcount: 20 },
     { params: { expected_updated_at: revision2 } },
   )
+})
+
+it('locates a returned recipe’s slot without opening its editor', async () => {
+  api.get.mockResolvedValue({ data: { camp, menu_plan: { ...menu, entries: [entry] } } })
+  open(['/camps/9/menu?day=2&meal=breakfast'])
+  const day = await screen.findByRole('region', { name: /^Tag 2 ·/ })
+  expect(screen.queryByRole('region', { name: /^Tag 1 ·/ })).toBeNull()
+  const slot = within(day).getByRole('button', { name: 'Frühstück bearbeiten' })
+  expect(document.activeElement).toBe(slot)
+  expect(screen.queryByRole('button', { name: 'Zuweisung speichern' })).toBeNull()
+  expect(api.patch).not.toHaveBeenCalled()
+})
+
+it('preselects a newly created recipe for the same slot and assigns it only on explicit save', async () => {
+  const newRecipe = { id: 8, title: 'Brot', meal_type: 'breakfast' }
+  const updatedEntry = { ...entry, recipe_id: newRecipe.id, recipe_title: newRecipe.title }
+  api.get.mockImplementation(async (path: string) => ({
+    data:
+      path === '/recipes'
+        ? [...recipes, newRecipe]
+        : { camp, menu_plan: { ...menu, entries: [entry] } },
+  }))
+  api.patch.mockResolvedValue({
+    data: { camp, menu_plan: { ...menu, updated_at: revision2, entries: [updatedEntry] } },
+  })
+  const { user, router } = open(['/camps/9/menu?day=2&meal=breakfast&recipe=8'])
+  const day = await screen.findByRole('region', { name: /^Tag 2 ·/ })
+  expect(within(day).getByRole('link', { name: 'Pasta' })).toBeTruthy()
+  const selector = await within(day).findByRole<HTMLSelectElement>('combobox', { name: 'Rezept' })
+  await waitFor(() => expect(selector.value).toBe('8'))
+  expect(within(day).getByRole('link', { name: 'Rezept erstellen' }).getAttribute('href')).toBe(
+    '/recipes/new?camp=9&day=2&meal=breakfast',
+  )
+  expect(api.patch).not.toHaveBeenCalled()
+
+  await user.click(within(day).getByRole('button', { name: 'Abbrechen' }))
+  await user.click(screen.getByRole('button', { name: 'Weiter bearbeiten' }))
+  expect(selector.value).toBe('8')
+  await user.click(within(day).getByRole('button', { name: 'Zuweisung speichern' }))
+  expect(await within(day).findByRole('link', { name: 'Brot' })).toBeTruthy()
+  expect(api.patch).toHaveBeenCalledWith(
+    '/camps/9/menu/entries/2/breakfast',
+    { recipe_id: 8, headcount: 18 },
+    { params: { expected_updated_at: revision1 } },
+  )
+  expect(router.state.location.search).toBe('?day=2&meal=breakfast')
+  const edit = within(day).getByRole('button', { name: 'Frühstück bearbeiten' })
+  await waitFor(() => expect(document.activeElement).toBe(edit))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('filters recipes by title without clearing an existing selection or submitting on Enter', async () => {
+  api.get.mockImplementation(async (path: string) => ({
+    data: path === '/recipes' ? recipes : { camp, menu_plan: { ...menu, entries: [entry] } },
+  }))
+  const { user } = open(['/camps/9/menu?day=2&meal=breakfast'])
+  await user.click(await screen.findByRole('button', { name: 'Frühstück bearbeiten' }))
+  const search = await screen.findByRole('searchbox', { name: 'Rezepte nach Titel suchen' })
+  const selector = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Rezept' })
+  expect(selector.value).toBe('7')
+  await user.type(search, 'nichts')
+  expect(screen.getByText('Keine passenden Rezepte.')).toBeTruthy()
+  expect(screen.getByText('Weiterhin ausgewählt: Pasta')).toBeTruthy()
+  expect(screen.queryByRole('option', { name: 'Porridge' })).toBeNull()
+  expect(selector.value).toBe('7')
+
+  await user.clear(search)
+  await user.type(search, 'ORRIDGE{Enter}')
+  expect(document.activeElement).toBe(selector)
+  expect(api.patch).not.toHaveBeenCalled()
+  const matching = within(selector).getByRole('group', { name: 'Für Frühstück' })
+  const others = within(selector).getByRole('group', { name: 'Andere Mahlzeitentypen' })
+  expect(within(matching).getByRole('option', { name: 'Porridge' })).toBeTruthy()
+  expect(within(others).getByRole('option', { name: 'Pasta · Abendessen' })).toBeTruthy()
+  await user.selectOptions(selector, '1')
+  expect(screen.queryByText('Weiterhin ausgewählt: Pasta')).toBeNull()
+  expect(selector.value).toBe('1')
 })

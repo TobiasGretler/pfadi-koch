@@ -22,9 +22,11 @@ export function recipeChangedMessage(error: unknown) {
 
 export function useFilteredRecipes(params: Filters) {
   const { session } = useAuth()
+  const owner = session?.user.id ?? ''
   return useQuery({
-    queryKey: [...recipeKeys.user(session?.user.id ?? ''), params],
+    queryKey: [...recipeKeys.user(owner), params],
     queryFn: ({ signal }) => api.get<Recipe[]>('/recipes', { params, signal }).then((r) => r.data),
+    placeholderData: (previous, query) => (query?.queryKey[1] === owner ? previous : undefined),
     enabled: !!session,
   })
 }

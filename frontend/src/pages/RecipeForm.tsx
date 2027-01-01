@@ -1,6 +1,6 @@
 import { useFieldArray, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
 import { mealLabels, mealTypes, recipeSchema, units } from '../lib/validation'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
@@ -13,6 +13,8 @@ import {
 } from '../hooks/recipes'
 import type { CatalogIngredient, Recipe, RecipeInput } from '../lib/contracts'
 import { IngredientPicker } from '@/components/IngredientPicker'
+import { useUnsavedChanges } from '@/hooks/unsaved-changes'
+import { campMenuHref, readMealContext, type MealContext } from '@/lib/meal-context'
 import {
   NotebookActions,
   NotebookDocument,
@@ -37,12 +39,34 @@ type RecipeDirtyFields = Partial<Record<keyof RecipeInput, unknown>>
 const dietaryOptions = Object.entries(dietaryLabels)
 const allergenOptions = Object.entries(allergenLabels)
 
+function recipeSaveMessage(error: unknown) {
+  switch (recipeErrorStatus(error)) {
+    case 404:
+      return 'Das Rezept oder eine Zutat ist nicht mehr verfügbar. Prüfe die Zutaten oder öffne die Rezeptübersicht erneut.'
+    case 409:
+      return 'Eine Zutat existiert bereits. Bitte suche sie im Zutatenkatalog und wähle sie aus.'
+    case 422:
+      return 'Bitte prüfe Titel, Portionen und Mengen. Jede Zutat darf pro Einheit nur einmal vorkommen.'
+    default:
+      return 'Das Rezept konnte nicht gespeichert werden. Bitte versuche es erneut.'
+  }
+}
+
 function newIngredient() {
   return { name: '', amount: '1', unit: 'g' as const, category: '' }
 }
 export function RecipeForm() {
+  const [search] = useSearchParams()
+  const context = readMealContext(search)
   const create = useCreateRecipe()
-  return <RecipeEditor save={(data) => create.mutateAsync(data)} pending={create.isPending} />
+  return (
+    <RecipeEditor
+      key={search.toString()}
+      context={context}
+      save={(data) => create.mutateAsync(data)}
+      pending={create.isPending}
+    />
+  )
 }
 
 export function RecipeEditPage() {
@@ -96,7 +120,7 @@ function RecipeEditSession({
 
   async function save(data: RecipeInput, dirty: RecipeDirtyFields) {
     try {
-      await update.mutateAsync({
+      return await update.mutateAsync({
         data: changedFields(data, dirty),
         expectedUpdatedAt: draft.recipe.updated_at,
       })
@@ -127,7 +151,7 @@ function RecipeEditSession({
       pending={update.isPending}
       saveDisabled={Boolean(conflict)}
       focusTitle={draft.revision > 0}
-      notice={
+      notice={(confirmDiscard) =>
         conflict && (
           <div className="border-l-4 border-red-700 px-4 py-3">
             <p role="alert">
@@ -140,7 +164,7 @@ function RecipeEditSession({
               variant="outline"
               disabled={reloading}
               className="mt-3"
-              onClick={() => void reload()}
+              onClick={() => confirmDiscard(() => void reload())}
             >
               {reloading ? 'Rezept wird neu geladen …' : 'Änderungen verwerfen und neu laden'}
             </Button>
@@ -158,6 +182,7 @@ function RecipeEditSession({
 
 function RecipeEditor({
   recipe,
+  context,
   save,
   pending,
   saveDisabled,
@@ -165,11 +190,12 @@ function RecipeEditor({
   notice,
 }: {
   recipe?: Recipe
-  save: (data: RecipeInput, dirty: RecipeDirtyFields) => Promise<unknown>
+  context?: MealContext | null
+  save: (data: RecipeInput, dirty: RecipeDirtyFields) => Promise<Recipe>
   pending: boolean
   saveDisabled?: boolean
   focusTitle?: boolean
-  notice?: ReactNode
+  notice?: (confirmDiscard: (action: () => void) => void) => ReactNode
 }) {
   const [names, setNames] = useState<Record<number, string>>(() =>
     Object.fromEntries(recipe?.ingredients.map((item) => [item.ingredient_id, item.name]) ?? []),
@@ -181,7 +207,8 @@ function RecipeEditor({
     getFieldState,
     setFocus,
     handleSubmit,
-    formState: { errors, dirtyFields },
+    setError,
+    formState: { errors, dirtyFields, isDirty },
   } = useForm<Values>({
     resolver: zodResolver(recipeSchema),
     defaultValues: {
@@ -189,7 +216,7 @@ function RecipeEditor({
       description: recipe?.description ?? '',
       instructions: recipe?.instructions ?? '',
       base_servings: recipe?.base_servings ?? 10,
-      meal_type: recipe?.meal_type ?? 'lunch',
+      meal_type: recipe?.meal_type ?? context?.mealType ?? 'lunch',
       allergens: recipe?.allergens ?? [],
       dietary_labels: recipe?.dietary_labels ?? [],
       ingredients: recipe
@@ -217,6 +244,7 @@ function RecipeEditor({
   }, [focusTitle, setFocus])
   const toast = useToast()
   const navigate = useNavigate()
+  const { allowNavigation, confirmDiscard } = useUnsavedChanges(isDirty)
   function selectIngredient(index: number, selected: CatalogIngredient | null) {
     if (selected) setNames((current) => ({ ...current, [selected.id]: selected.name }))
     focusAfterUpdate.current = selected
@@ -234,7 +262,7 @@ function RecipeEditor({
   async function submit(values: Values) {
     if (saveDisabled) return
     try {
-      await save(
+      const saved = await save(
         {
           ...values,
           description: values.description || null,
@@ -247,18 +275,30 @@ function RecipeEditor({
           ? 'Rezept gespeichert. Betroffene Einkaufslisten sind jetzt veraltet.'
           : 'Rezept erstellt.',
       )
-      navigate('/recipes')
-    } catch {
-      /* Errors are shown by the editor or the global API notification. */
+      allowNavigation()
+      navigate(context ? campMenuHref(context, saved.id) : '/recipes')
+    } catch (error) {
+      if (!recipeChangedMessage(error)) {
+        setError('root.save', { message: recipeSaveMessage(error) })
+      }
     }
   }
   return (
-    <NotebookDocument backTo="/recipes" backLabel="Rezepte">
+    <NotebookDocument
+      backTo={context ? campMenuHref(context) : '/recipes'}
+      backLabel={context ? 'Zur Mahlzeit' : 'Rezepte'}
+    >
       <form onSubmit={handleSubmit(submit)} noValidate aria-labelledby="recipe-editor-title">
         <NotebookHeader
           id="recipe-editor-title"
           title={recipe ? 'Rezept bearbeiten' : 'Neues Rezept'}
-        />
+        >
+          {context && (
+            <p className="mt-2 text-sm text-stone-600">
+              Tag {context.day} · {mealLabels[context.mealType]}
+            </p>
+          )}
+        </NotebookHeader>
         <NotebookSection title="Grundlagen">
           <Field label="Titel" error={errors.title?.message}>
             <Input {...register('title')} />
@@ -317,7 +357,8 @@ function RecipeEditor({
                       onSelect={(item) => selectIngredient(i, item)}
                     />
                     {!('ingredient_id' in field) && (
-                      <>
+                      <fieldset className="space-y-2 rounded-lg border px-3 pb-3">
+                        <legend className="px-1 text-sm font-semibold">Neue Zutat erfassen</legend>
                         <Field
                           label="Name"
                           error={getFieldState(`ingredients.${i}.name`).error?.message}
@@ -333,7 +374,7 @@ function RecipeEditor({
                             {...register(`ingredients.${i}.category`)}
                           />
                         </Field>
-                      </>
+                      </fieldset>
                     )}
                   </div>
                   <Field label="Menge" error={errors.ingredients?.[i]?.amount?.message}>
@@ -380,8 +421,13 @@ function RecipeEditor({
           </Field>
         </NotebookSection>
         <NotebookActions>
-          {notice}
-          <Button disabled={pending || saveDisabled}>
+          {notice?.(confirmDiscard)}
+          {errors.root?.save?.message && (
+            <p role="alert" className="text-sm text-red-700">
+              {errors.root.save.message}
+            </p>
+          )}
+          <Button type="submit" disabled={pending || saveDisabled}>
             {pending ? 'Wird gespeichert …' : recipe ? 'Änderungen speichern' : 'Rezept erstellen'}
           </Button>
         </NotebookActions>
