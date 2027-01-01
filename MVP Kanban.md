@@ -28,10 +28,6 @@ kanban-plugin: board
 - [ ] Vollständigen MVP mit dem 5-Tage-Lager und allen weiteren Kriterien abnehmen – [[MVP Scope Stories#Akzeptanzkriterien für den MVP-Abschluss|MVP-Abnahme]]
 
 
-## UX – Abnahme
-
-- [ ] **UX-09 · Reales Lager ohne Anleitung planen.** Ein Koch plant ein echtes Fünf-Tage-Lager mit wechselnden Personenzahlen. Zeit bis zur ersten Mahlzeit und brauchbaren Einkaufsliste, Umwege und Hilfebedarf erfassen; Liste unabhängig nachrechnen. Auf dem Smartphone Bezugsgrösse im Rezept, Veraltet-Hinweis und Vorschau beobachten. Betreiberangaben, Kontakt und Datenschutz auf Staging prüfen. – [[Todo — Vorbereitung#UX-Abnahme im realen Lager (UX-09)|Pilotablauf]]
-
 ## In Arbeit
 
 - [ ] F-04 Supabase Auth Integration – [[Foundation Stories#F-04 Supabase Auth Integration|Akzeptanzkriterien]]; lokaler GoTrue-Test vorhanden, gehostetes Projekt noch konfigurieren und prüfen
