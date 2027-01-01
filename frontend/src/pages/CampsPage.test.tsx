@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { CampEditPage } from './CampForm'
+import { CampEditPage, CampForm } from './CampForm'
 import { CampsPage } from './CampsPage'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
@@ -26,13 +27,14 @@ const camp = {
   headcount: 32,
 }
 
-function open() {
+function open(path = '/camps') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/camps']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/camps" element={<CampsPage />} />
+          <Route path="/camps/new" element={<CampForm />} />
           <Route path="/camps/:id/edit" element={<CampEditPage />} />
         </Routes>
       </MemoryRouter>
@@ -40,6 +42,17 @@ function open() {
   )
   return userEvent.setup()
 }
+
+it('groups dates separately from camp details without an edit warning on a new camp', () => {
+  open('/camps/new')
+  const form = within(screen.getByRole('form', { name: 'Neues Lager' }))
+  expect(
+    within(form.getByRole('region', { name: 'Lagerdetails' })).getByLabelText('Lagername'),
+  ).toBeInTheDocument()
+  const dates = within(form.getByRole('region', { name: 'Zeitraum' }))
+  expect(dates.getByLabelText('Startdatum')).not.toHaveAccessibleDescription()
+  expect(dates.getByLabelText('Enddatum')).not.toHaveAccessibleDescription()
+})
 
 it('loads an existing camp, rejects a reversed date range, and saves the corrected details', async () => {
   let saved = camp
@@ -52,8 +65,10 @@ it('loads an existing camp, rejects a reversed date range, and saves the correct
   })
   const user = open()
   await user.click(await screen.findByRole('link', { name: 'Lager bearbeiten' }))
-  const end = await screen.findByLabelText('Enddatum')
-  expect((screen.getByLabelText('Anzahl Personen') as HTMLInputElement).value).toBe('32')
+  const form = within(await screen.findByRole('form', { name: 'Lager bearbeiten' }))
+  const end = form.getByLabelText('Enddatum')
+  expect(end).toHaveAccessibleDescription(/verschiebt auch die geplanten Mahlzeiten/)
+  expect(form.getByLabelText('Anzahl Personen')).toHaveValue(32)
   await user.clear(end)
   await user.type(end, '2027-06-15')
   await user.click(screen.getByRole('button', { name: 'Änderungen speichern' }))

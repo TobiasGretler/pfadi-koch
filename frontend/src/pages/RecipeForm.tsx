@@ -13,6 +13,18 @@ import {
 } from '../hooks/recipes'
 import type { CatalogIngredient, Recipe, RecipeInput } from '../lib/contracts'
 import { IngredientPicker } from '@/components/IngredientPicker'
+import {
+  NotebookActions,
+  NotebookDocument,
+  NotebookHeader,
+  NotebookSection,
+} from '@/components/NotebookDocument'
+import {
+  allergenLabels,
+  dietaryLabels,
+  RecipeIngredientLine,
+  RecipeTagNotice,
+} from '@/components/RecipeDocument'
 import { useToast } from '../lib/toast'
 import { changedFields } from '../lib/utils'
 import { Button } from '@/components/ui/button'
@@ -22,6 +34,9 @@ import { Field, Select } from '@/components/ui/controls'
 
 type Values = z.infer<typeof recipeSchema>
 type RecipeDirtyFields = Partial<Record<keyof RecipeInput, unknown>>
+const dietaryOptions = Object.entries(dietaryLabels)
+const allergenOptions = Object.entries(allergenLabels)
+
 function newIngredient() {
   return { name: '', amount: '1', unit: 'g' as const, category: '' }
 }
@@ -238,74 +253,89 @@ function RecipeEditor({
     }
   }
   return (
-    <div className="max-w-3xl">
-      <Link to="/recipes" className="text-sm font-semibold text-forest underline">
-        ← Rezepte
-      </Link>
-      <h1 className="mb-6 mt-4 text-3xl font-bold">
-        {recipe ? 'Rezept bearbeiten' : 'Neues Rezept'}
-      </h1>
-      <form
-        onSubmit={handleSubmit(submit)}
-        noValidate
-        className="space-y-6 rounded-2xl border bg-white p-6"
-      >
-        <Field label="Titel" error={errors.title?.message}>
-          <Input {...register('title')} />
-        </Field>
-        <Field label="Beschreibung (optional)" error={errors.description?.message}>
-          <Textarea rows={2} {...register('description')} />
-        </Field>
-        <Field label="Zubereitung (optional)" error={errors.instructions?.message}>
-          <Textarea rows={4} {...register('instructions')} />
-        </Field>
-        <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Grundportionen" error={errors.base_servings?.message}>
-            <Input type="number" min="1" step="1" {...register('base_servings')} />
+    <NotebookDocument backTo="/recipes" backLabel="Rezepte">
+      <form onSubmit={handleSubmit(submit)} noValidate aria-labelledby="recipe-editor-title">
+        <NotebookHeader
+          id="recipe-editor-title"
+          title={recipe ? 'Rezept bearbeiten' : 'Neues Rezept'}
+        />
+        <NotebookSection title="Grundlagen">
+          <Field label="Titel" error={errors.title?.message}>
+            <Input {...register('title')} />
           </Field>
-          <Field label="Mahlzeit" error={errors.meal_type?.message}>
-            <Select {...register('meal_type')}>
-              {mealTypes.map((m) => (
-                <option value={m} key={m}>
-                  {mealLabels[m]}
-                </option>
+          <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
+            <Field label="Grundportionen" error={errors.base_servings?.message}>
+              <Input type="number" min="1" step="1" {...register('base_servings')} />
+            </Field>
+            <Field label="Mahlzeit" error={errors.meal_type?.message}>
+              <Select {...register('meal_type')}>
+                {mealTypes.map((m) => (
+                  <option value={m} key={m}>
+                    {mealLabels[m]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          <fieldset>
+            <legend className="font-semibold">Ernährungsweise</legend>
+            <div className="flex flex-wrap gap-x-4">
+              {dietaryOptions.map(([value, label]) => (
+                <label key={value} className="gap-2 text-sm">
+                  <input type="checkbox" value={value} {...register('dietary_labels')} /> {label}
+                </label>
               ))}
-            </Select>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend className="font-semibold">Allergene</legend>
+            <div className="flex flex-wrap gap-x-4">
+              {allergenOptions.map(([value, label]) => (
+                <label key={value} className="gap-2 text-sm">
+                  <input type="checkbox" value={value} {...register('allergens')} /> {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <RecipeTagNotice />
+          <Field label="Beschreibung (optional)" error={errors.description?.message}>
+            <Textarea rows={2} {...register('description')} />
           </Field>
-        </div>
-        <fieldset>
-          <legend className="font-semibold">Zutaten</legend>
-          <div className="mt-3 space-y-4">
+        </NotebookSection>
+        <NotebookSection title="Zutaten">
+          <ul role="list">
             {fields.map((field, i) => (
-              <div key={field.id} className="rounded-xl border bg-stone-50 p-4">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <IngredientPicker
-                    selected={
-                      'ingredient_id' in field
-                        ? { id: field.ingredient_id, name: names[field.ingredient_id] }
-                        : null
-                    }
-                    onSelect={(item) => selectIngredient(i, item)}
-                  />
-                  {!('ingredient_id' in field) && (
-                    <>
-                      <Field
-                        label="Name"
-                        error={getFieldState(`ingredients.${i}.name`).error?.message}
-                      >
-                        <Input {...register(`ingredients.${i}.name`)} />
-                      </Field>
-                      <Field
-                        label="Kategorie"
-                        error={getFieldState(`ingredients.${i}.category`).error?.message}
-                      >
-                        <Input
-                          placeholder="z. B. Gemüse"
-                          {...register(`ingredients.${i}.category`)}
-                        />
-                      </Field>
-                    </>
-                  )}
+              <RecipeIngredientLine key={field.id} as="li">
+                <div className="grid grid-cols-2 items-start gap-3 py-3 sm:grid-cols-[minmax(0,1fr)_6rem_6rem_auto]">
+                  <div className="col-span-2 min-w-0 space-y-3 sm:col-span-1">
+                    <IngredientPicker
+                      selected={
+                        'ingredient_id' in field
+                          ? { id: field.ingredient_id, name: names[field.ingredient_id] }
+                          : null
+                      }
+                      onSelect={(item) => selectIngredient(i, item)}
+                    />
+                    {!('ingredient_id' in field) && (
+                      <>
+                        <Field
+                          label="Name"
+                          error={getFieldState(`ingredients.${i}.name`).error?.message}
+                        >
+                          <Input {...register(`ingredients.${i}.name`)} />
+                        </Field>
+                        <Field
+                          label="Kategorie"
+                          error={getFieldState(`ingredients.${i}.category`).error?.message}
+                        >
+                          <Input
+                            placeholder="z. B. Gemüse"
+                            {...register(`ingredients.${i}.category`)}
+                          />
+                        </Field>
+                      </>
+                    )}
+                  </div>
                   <Field label="Menge" error={errors.ingredients?.[i]?.amount?.message}>
                     <Input inputMode="decimal" {...register(`ingredients.${i}.amount`)} />
                   </Field>
@@ -318,73 +348,44 @@ function RecipeEditor({
                       ))}
                     </Select>
                   </Field>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    className="col-span-2 justify-self-start text-sm font-semibold text-red-700 underline sm:col-span-1 sm:mt-6"
+                    onClick={() => remove(i)}
+                  >
+                    Zutat entfernen
+                  </Button>
                 </div>
-                <Button
-                  variant="ghost"
-                  type="button"
-                  className="mt-3 text-sm font-semibold text-red-700 underline"
-                  onClick={() => remove(i)}
-                >
-                  Zutat entfernen
-                </Button>
-              </div>
+              </RecipeIngredientLine>
             ))}
-          </div>
+          </ul>
           {ingredientError && (
-            <p className="mt-2 text-sm text-red-700" role="alert">
+            <p className="text-sm text-red-700" role="alert">
               {ingredientError}
             </p>
           )}
           <Button
             variant="ghost"
             type="button"
-            className="mt-3 font-semibold text-forest underline"
+            className="font-semibold text-forest underline"
             onClick={() => append(newIngredient())}
           >
             + Zutat hinzufügen
           </Button>
-        </fieldset>
-        <fieldset>
-          <legend className="font-semibold">Allergene</legend>
-          <div className="mt-2 flex flex-wrap gap-4">
-            {(
-              [
-                ['gluten', 'Gluten'],
-                ['lactose', 'Laktose'],
-                ['nuts', 'Nüsse'],
-                ['egg', 'Ei'],
-              ] as const
-            ).map(([value, label]) => (
-              <label key={value} className="gap-2 text-sm">
-                <input type="checkbox" value={value} {...register('allergens')} /> {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset>
-          <legend className="font-semibold">Ernährungsweise</legend>
-          <div className="mt-2 flex gap-4">
-            {(
-              [
-                ['vegan', 'Vegan'],
-                ['vegetarian', 'Vegetarisch'],
-              ] as const
-            ).map(([value, label]) => (
-              <label key={value} className="gap-2 text-sm">
-                <input type="checkbox" value={value} {...register('dietary_labels')} /> {label}
-              </label>
-            ))}
-          </div>
-          <p className="mt-3 text-sm text-stone-600">
-            Angaben werden manuell gepflegt. Fehlende Markierungen garantieren keine
-            Allergensicherheit.
-          </p>
-        </fieldset>
-        {notice}
-        <Button disabled={pending || saveDisabled}>
-          {pending ? 'Wird gespeichert …' : recipe ? 'Änderungen speichern' : 'Rezept erstellen'}
-        </Button>
+        </NotebookSection>
+        <NotebookSection title="Zubereitung">
+          <Field label="Zubereitung (optional)" error={errors.instructions?.message}>
+            <Textarea rows={4} {...register('instructions')} />
+          </Field>
+        </NotebookSection>
+        <NotebookActions>
+          {notice}
+          <Button disabled={pending || saveDisabled}>
+            {pending ? 'Wird gespeichert …' : recipe ? 'Änderungen speichern' : 'Rezept erstellen'}
+          </Button>
+        </NotebookActions>
       </form>
-    </div>
+    </NotebookDocument>
   )
 }

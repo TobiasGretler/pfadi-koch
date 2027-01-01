@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Recipe } from '../lib/contracts'
-import { RecipeEditPage } from './RecipeForm'
+import { RecipeEditPage, RecipeForm } from './RecipeForm'
 import { RecipesPage } from './RecipesPage'
 import { RecipeViewPage } from './RecipeViewPage'
 
@@ -57,6 +57,7 @@ function open(
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/recipes" element={<RecipesPage />} />
+          <Route path="/recipes/new" element={<RecipeForm />} />
           <Route path="/recipes/:id" element={<RecipeViewPage />} />
           <Route path="/recipes/:id/edit" element={<RecipeEditPage />} />
         </Routes>
@@ -65,6 +66,25 @@ function open(
   )
   return userEvent.setup()
 }
+
+it('puts tags before ingredients and preparation when creating a recipe', () => {
+  open('/recipes/new')
+  const editor = within(screen.getByRole('form', { name: 'Neues Rezept' }))
+  expect(editor.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([
+    'Neues Rezept',
+    'Grundlagen',
+    'Zutaten',
+    'Zubereitung',
+  ])
+  const basics = within(editor.getByRole('region', { name: 'Grundlagen' }))
+  expect(basics.getByRole('checkbox', { name: 'Vegetarisch' })).toBeInTheDocument()
+  expect(basics.getByRole('checkbox', { name: 'Laktose' })).toBeInTheDocument()
+  expect(
+    within(editor.getByRole('region', { name: 'Zubereitung' })).getByLabelText(
+      'Zubereitung (optional)',
+    ),
+  ).toBeInTheDocument()
+})
 
 it('replaces recipe ingredients by catalogue ID and preserves the other saved fields', async () => {
   const updated = { ...recipe, title: 'Suppe', description: null }
@@ -173,19 +193,35 @@ it('opens a read-only recipe from its title with portions, quantities and manual
   }))
   const user = open('/recipes')
   await user.click(await screen.findByRole('link', { name: 'Milchsuppe' }))
-  expect(await screen.findByRole('heading', { level: 1, name: 'Milchsuppe' })).toBeTruthy()
-  expect(screen.getByText('4 Portionen')).toBeTruthy()
+  const title = await screen.findByRole('heading', { level: 1, name: 'Milchsuppe' })
+  const header = within(title.closest('header')!)
+  expect(header.getByText('4 Portionen')).toBeInTheDocument()
   expect(screen.getByText('Erwärmen')).toBeTruthy()
   const ingredients = screen.getByRole('table', { name: 'Zutaten' })
   const milk = within(ingredients).getByRole('row', { name: /Milch 0\.25 l/ })
   expect(within(milk).getByRole('cell', { name: '0.25 l' })).toBeTruthy()
-  expect(screen.getByText('Laktose')).toBeTruthy()
-  expect(screen.getByText('Vegetarisch')).toBeTruthy()
-  expect(screen.getByText(/garantieren keine Allergensicherheit/)).toBeTruthy()
+  expect(
+    within(header.getByRole('group', { name: 'Allergene' })).getByText('Laktose'),
+  ).toBeInTheDocument()
+  expect(
+    within(header.getByRole('group', { name: 'Ernährungsweise' })).getByText('Vegetarisch'),
+  ).toBeInTheDocument()
+  expect(header.getByText(/garantieren keine Allergensicherheit/)).toBeInTheDocument()
+  expect(
+    screen.queryByRole('heading', { name: 'Manuelle Kennzeichnungen' }),
+  ).not.toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Rezept bearbeiten' }).getAttribute('href')).toBe(
     '/recipes/3/edit',
   )
   expect(screen.queryByRole('textbox')).toBeNull()
+})
+
+it('warns that missing tags do not imply allergen safety even with no tags', async () => {
+  api.get.mockResolvedValue({ data: { ...recipe, allergens: [], dietary_labels: [] } })
+  open('/recipes/3')
+  expect(await screen.findByText(/garantieren keine Allergensicherheit/)).toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: 'Allergene' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: 'Ernährungsweise' })).not.toBeInTheDocument()
 })
 
 it('does not show details for a recipe outside the current owner', async () => {

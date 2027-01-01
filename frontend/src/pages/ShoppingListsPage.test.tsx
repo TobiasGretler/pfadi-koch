@@ -112,53 +112,133 @@ it('lets the user clear a bookmarked camp that no longer exists', async () => {
   expect(await screen.findByRole('heading', { name: camp.name })).toBeInTheDocument()
 })
 
-it('groups quantities and validates, saves and clears an override without rounding', async () => {
-  let saved = list
-  const user = open(listPath, () => [saved])
-  const group = await screen.findByRole('heading', { name: 'Backwaren' })
-  const item = within(group.parentElement as HTMLElement)
-    .getByText('0 g')
-    .closest('li')!
-  expect(screen.getAllByText('Mehl')).toHaveLength(2)
-  expect(screen.getByText('Manuell angepasst · Berechnet: 2500 g')).toBeTruthy()
-  expect(screen.getByText('Veraltet – bitte neu generieren.')).toBeTruthy()
-  expect(screen.getByText(/Letzte Generierung:/)).toBeTruthy()
-  api.patch.mockImplementation(async (_url: string, data: { amount_override: string | null }) => {
-    const updated = { ...list.items[0], ...data }
-    saved = { ...list, items: [updated, list.items[1]] }
+function mockQuantityWrites(update: (current: ShoppingList) => void, initial = list) {
+  let stored = initial
+  api.patch.mockImplementation(async (url: string, data: { amount_override: string | null }) => {
+    const item = stored.items.find(({ ingredient_id, unit }) =>
+      url.endsWith(`/items/${ingredient_id}/${encodeURIComponent(unit)}`),
+    )!
+    const updated = { ...item, ...data }
+    stored = {
+      ...stored,
+      items: stored.items.map((current) => (current === item ? updated : current)),
+    }
+    update(stored)
     return { data: updated }
   })
+}
 
-  const adjust = () => within(item).findByRole('button', { name: 'Menge anpassen' })
-  await user.click(await adjust())
-  const focused = within(item).getByLabelText('Manuelle Menge (g)')
-  expect(focused).toHaveFocus()
-  expect(focused).toHaveAccessibleDescription(/Feld leeren und speichern/)
-  await user.click(within(item).getByRole('button', { name: 'Abbrechen' }))
-  expect(await adjust()).toHaveFocus()
+const editAmounts = () => screen.findByRole('button', { name: 'Mengen bearbeiten' })
+const saveAmounts = () => screen.getByRole('button', { name: 'Mengen speichern' })
+const grams = () => screen.getByRole('textbox', { name: 'Manuelle Menge für Mehl (g)' })
+const packages = () => screen.getByRole('textbox', { name: 'Manuelle Menge für Mehl (Pkg)' })
 
-  await user.click(await adjust())
-  const input = within(item).getByLabelText('Manuelle Menge (g)')
-  await user.clear(input)
-  await user.type(input, '-20')
-  await user.click(within(item).getByRole('button', { name: 'Menge speichern' }))
-  expect(await within(item).findByRole('alert')).toHaveTextContent('Gib eine nicht negative Menge')
-  expect(api.patch).not.toHaveBeenCalled()
-  await user.clear(input)
-  await user.type(input, '123456789012345,0000000000001')
-  await user.click(within(item).getByRole('button', { name: 'Menge speichern' }))
-  expect(await within(item).findByText('123456789012345.0000000000001 g')).toBeTruthy()
-  expect(api.patch).toHaveBeenCalledWith(`${listPath}/1/items/3/g`, {
-    amount_override: '123456789012345.0000000000001',
+it('edits multiple quantities together, leaving other rows alone and preserving exact decimal values', async () => {
+  let saved = {
+    ...list,
+    items: [
+      ...list.items,
+      { ...list.items[0], ingredient_id: 4, ingredient_name: 'Zucker', amount_override: '3' },
+    ],
+  }
+  const user = open(listPath, () => [saved])
+  mockQuantityWrites((next) => {
+    saved = next
+  }, saved)
+
+  await screen.findByRole('heading', { name: 'Backwaren' })
+  const flourWeight = screen.getByText('0 g').closest('li')!
+  expect(within(flourWeight).getByText('Manuell angepasst · Berechnet: 2500 g')).toBeVisible()
+  expect(screen.getByText('Veraltet – bitte neu generieren.')).toBeVisible()
+  expect(screen.getByText(/Letzte Generierung:/)).toBeVisible()
+  await user.click(await editAmounts())
+  expect(grams()).toHaveFocus()
+  expect(grams()).toHaveAccessibleDescription(/Feld leeren und speichern/)
+  expect(screen.getByRole('button', { name: 'Neugenerierung prüfen' })).toBeDisabled()
+  await user.clear(grams())
+  await user.type(grams(), '123456789012345,0000000000001')
+  await user.type(packages(), '0')
+  await user.click(saveAmounts())
+
+  expect(await editAmounts()).toHaveFocus()
+  expect(screen.getByText('123456789012345.0000000000001 g')).toBeVisible()
+  expect(screen.getByText('0 Pkg')).toBeVisible()
+  expect(api.patch.mock.calls).toEqual([
+    [`${listPath}/1/items/3/g`, { amount_override: '123456789012345.0000000000001' }],
+    [`${listPath}/1/items/3/Pkg`, { amount_override: '0' }],
+  ])
+})
+
+it('discards drafts on cancel, rejects invalid inputs and clears an override with a blank', async () => {
+  let saved = list
+  const user = open(listPath, () => [saved])
+  mockQuantityWrites((next) => {
+    saved = next
   })
-  expect(await adjust()).toHaveFocus()
-  await user.click(await adjust())
-  await user.clear(within(item).getByLabelText('Manuelle Menge (g)'))
-  await user.click(within(item).getByRole('button', { name: 'Menge speichern' }))
-  expect(api.patch).toHaveBeenLastCalledWith(`${listPath}/1/items/3/g`, { amount_override: null })
-  expect(await within(item).findByText('2500 g')).toBeTruthy()
-  expect(within(item).queryByText(/Berechnet:/)).toBeNull()
-  expect(await adjust()).toHaveFocus()
+
+  await user.click(await editAmounts())
+  await user.clear(grams())
+  await user.type(grams(), '12')
+  await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+  expect(await editAmounts()).toHaveFocus()
+  expect(screen.getByText('0 g')).toBeVisible()
+  expect(api.patch).not.toHaveBeenCalled()
+
+  await user.click(await editAmounts())
+  expect(grams()).toHaveValue('0')
+  await user.clear(grams())
+  await user.type(grams(), '-20')
+  await user.type(packages(), '2')
+  await user.click(saveAmounts())
+  expect(await screen.findByRole('alert')).toHaveTextContent('Gib eine nicht negative Menge')
+  expect(grams()).toHaveFocus()
+  expect(api.patch).not.toHaveBeenCalled()
+
+  await user.clear(packages())
+  await user.clear(grams())
+  await user.click(saveAmounts())
+  expect(await editAmounts()).toHaveFocus()
+  expect(api.patch.mock.calls).toEqual([[`${listPath}/1/items/3/g`, { amount_override: null }]])
+  expect(screen.getByText('2500 g')).toBeVisible()
+  expect(screen.queryByText(/Berechnet:/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Neugenerierung prüfen' })).toBeEnabled()
+})
+
+it('reports partial failure, keeps the failed draft and retries only that row', async () => {
+  let saved = list
+  const user = open(listPath, () => [saved])
+  mockQuantityWrites((next) => {
+    saved = next
+  })
+  const write = api.patch.getMockImplementation()!
+  let rejectPackages = true
+  api.patch.mockImplementation(async (url: string, data: { amount_override: string | null }) => {
+    if (rejectPackages && url.endsWith('/Pkg'))
+      throw httpError(422, 'Position konnte nicht gespeichert werden.')
+    return write(url, data)
+  })
+
+  await user.click(await editAmounts())
+  await user.clear(grams())
+  await user.type(grams(), '55')
+  await user.type(packages(), '2')
+  await user.click(saveAmounts())
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Position konnte nicht gespeichert werden.',
+  )
+  expect(screen.getByText('55 g')).toBeVisible()
+  expect(packages()).toHaveValue('2')
+  expect(packages()).toBeEnabled()
+
+  rejectPackages = false
+  await user.click(saveAmounts())
+  expect(await editAmounts()).toHaveFocus()
+  expect(screen.getByText('2 Pkg')).toBeVisible()
+  expect(api.patch.mock.calls).toEqual([
+    [`${listPath}/1/items/3/g`, { amount_override: '55' }],
+    [`${listPath}/1/items/3/Pkg`, { amount_override: '2' }],
+    [`${listPath}/1/items/3/Pkg`, { amount_override: '2' }],
+  ])
 })
 
 it('reloads the saved list after an uncertain outcome and asks for fresh confirmation on conflict', async () => {
@@ -269,22 +349,22 @@ it('discards an obsolete preview and updates the camp and list after a not-found
 it('shows the authoritative amount without retrying an override with a lost response', async () => {
   let saved = list
   const user = open(listPath, () => [saved])
-  const row = (await screen.findByText('0 g')).closest('li')!
   api.patch.mockImplementation(async () => {
     saved = { ...list, items: [{ ...list.items[0], amount_override: '42' }, list.items[1]] }
     throw httpError(503, 'Antwort nicht verfügbar')
   })
 
-  await user.click(within(row).getByRole('button', { name: 'Menge anpassen' }))
-  const amount = within(row).getByLabelText('Manuelle Menge (g)')
-  await user.clear(amount)
-  await user.type(amount, '42')
-  await user.click(within(row).getByRole('button', { name: 'Menge speichern' }))
+  await user.click(await editAmounts())
+  await user.clear(grams())
+  await user.type(grams(), '42')
+  await user.click(saveAmounts())
 
-  expect(await within(row).findByRole('alert')).toHaveTextContent(
-    'Speicherstatus der Menge ist unklar',
-  )
-  expect(within(row).getByText('42 g')).toBeVisible()
-  expect(within(row).queryByRole('button', { name: 'Menge speichern' })).toBeNull()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Speicherstatus der Menge ist unklar')
+  expect(screen.getByText('42 g')).toBeVisible()
+  expect(grams()).toHaveValue('42')
+  expect(grams()).toBeDisabled()
+  await user.click(saveAmounts())
+  await user.click(screen.getByRole('button', { name: 'Abbrechen' }))
+  expect(await editAmounts()).toHaveFocus()
   expect(api.patch).toHaveBeenCalledTimes(1)
 })

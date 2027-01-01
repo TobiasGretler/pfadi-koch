@@ -45,12 +45,13 @@ damit ich meine Lieblingsgerichte für Lager festhalte.
 - Zutaten werden über ihre ID zugeordnet; ähnlich benannte Einträge werden nie automatisch zusammengeführt
 - Ich definiere für wie viele Personen die Mengen gelten (Grundportion)
 - Ich wähle einen Mahlzeiten-Typ: Frühstück, Znüni, Mittagessen, Zvieri oder Abendessen
-- Ich erfasse Allergene (Gluten, Laktose, Nüsse, Ei) und getrennt Ernährungsweisen (vegan, vegetarisch) manuell; fehlende Angaben garantieren keine Sicherheit. Ein Allergieabgleich erfolgt erst in Release 2
+- Ich erfasse Allergene (Gluten, Laktose, Nüsse, Ei) und Ernährungsweisen (vegan, vegetarisch) manuell. In der Ansicht erscheinen sie als unterscheidbare Badges beim Rezepttitel. Fehlende Angaben garantieren keine Allergensicherheit. Ein Allergieabgleich erfolgt erst in Release 2
 
 **Als Koch möchte ich meine Rezepte bearbeiten können**
 damit ich sie verbessern oder korrigieren kann.
 
 - Alle Felder des Rezepts sind nachträglich änderbar
+- Ansicht und Bearbeitung verwenden dieselbe Reihenfolge: Rezeptangaben, Zutaten, Zubereitung
 - Zutaten können hinzugefügt, bearbeitet und entfernt werden
 - Änderungen werden sofort gespeichert und wirken sich über die Live-Referenz unmittelbar auf alle geplanten Verwendungen des Rezepts aus; betroffene bestehende Einkaufslisten werden als veraltet markiert
 
@@ -82,6 +83,7 @@ damit ich vergangene und zukünftige Lager getrennt halte.
 
 - Ich sehe eine Übersicht all meiner Lager
 - Ich kann ein Lager bearbeiten und löschen
+- Die Lagerbearbeitung verwendet dieselbe Formularstruktur und dieselben Speicheraktionen wie die Rezeptbearbeitung
 
 ---
 
@@ -123,11 +125,12 @@ damit ich nicht manuell ausrechnen muss was ich einkaufen muss.
 damit ich im Laden effizient einkaufen kann.
 
 - Zutaten sind nach Kategorie gruppiert: Gemüse, Milchprodukte, Fleisch, Backwaren usw.
+- Zutatenname und rechtsbündige Menge mit Einheit stehen in einer kompakten Zeile; manuelle Mengen bleiben erkennbar
 
 **Als Koch möchte ich einzelne Mengen in der Einkaufsliste anpassen können**
 damit ich Mengen nach eigenem Ermessen korrigieren kann.
 
-- Ich kann die berechnete Menge einer Zutat manuell überschreiben
+- Über «Mengen bearbeiten» kann ich mehrere Mengen in derselben Einkaufsliste anpassen. Beim Speichern werden nur geänderte Mengen übertragen; mit einem leeren Feld kann ich eine manuelle Menge auf den berechneten Wert zurücksetzen
 - Die manuelle Anpassung wird sichtbar gekennzeichnet und in der kanonischen Einheit angezeigt
 - Beim Neugenerieren bleibt sie nur für dieselbe Zutat und Einheitengruppe erhalten; neue Gruppen bleiben unverändert
 - Vor dem Neugenerieren sehe ich eine Vorschau der neu berechneten Mengen und der gekennzeichneten, erhaltenen manuellen Mengen. Würden Anpassungen entfallen, werden sie einzeln angezeigt und ihr Verwerfen muss ausdrücklich bestätigt werden

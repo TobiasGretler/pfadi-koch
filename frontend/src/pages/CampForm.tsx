@@ -8,6 +8,12 @@ import { useCreateCamp } from '../hooks/resources'
 import type { components } from '../types/api'
 import { useToast } from '../lib/toast'
 import { changedFields } from '../lib/utils'
+import {
+  NotebookActions,
+  NotebookDocument,
+  NotebookHeader,
+  NotebookSection,
+} from '@/components/NotebookDocument'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Field } from '@/components/ui/controls'
@@ -83,50 +89,51 @@ function CampFields({
     }
   }
   return (
-    <div className="max-w-2xl">
-      <Link className="text-sm font-semibold text-forest underline" to="/camps">
-        ← Lager
-      </Link>
-      <h1 className="mb-6 mt-4 text-3xl font-bold">{camp ? 'Lager bearbeiten' : 'Neues Lager'}</h1>
-      <form
-        onSubmit={handleSubmit(submit)}
-        noValidate
-        className="space-y-5 rounded-2xl border bg-white p-6"
-      >
-        <Field label="Lagername" error={errors.name?.message}>
-          <Input {...register('name')} />
-        </Field>
-        <Field label="Ort (optional)" error={errors.location?.message}>
-          <Input {...register('location')} />
-        </Field>
-        <div className="grid gap-5 sm:grid-cols-2">
-          <Field label="Startdatum" error={errors.start_date?.message}>
-            <Input
-              type="date"
-              aria-describedby={camp ? 'camp-date-help' : undefined}
-              {...register('start_date')}
-            />
+    <NotebookDocument backTo="/camps" backLabel="Lager">
+      <form onSubmit={handleSubmit(submit)} noValidate aria-labelledby="camp-editor-title">
+        <NotebookHeader id="camp-editor-title" title={camp ? 'Lager bearbeiten' : 'Neues Lager'} />
+        <NotebookSection title="Lagerdetails">
+          <Field label="Lagername" error={errors.name?.message}>
+            <Input {...register('name')} />
           </Field>
-          <Field label="Enddatum" error={errors.end_date?.message}>
-            <Input
-              type="date"
-              aria-describedby={camp ? 'camp-date-help' : undefined}
-              {...register('end_date')}
-            />
-          </Field>
-        </div>
-        {camp && (
-          <p id="camp-date-help" className="text-sm text-stone-600">
-            Ein neues Startdatum verschiebt auch die geplanten Mahlzeiten.
-          </p>
-        )}
-        <Field label="Anzahl Personen" error={errors.headcount?.message}>
-          <Input type="number" min="1" step="1" {...register('headcount')} />
-        </Field>
-        <Button type="submit" disabled={isSaving}>
-          {isSaving ? 'Wird gespeichert …' : camp ? 'Änderungen speichern' : 'Lager erstellen'}
-        </Button>
+          <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
+            <Field label="Ort (optional)" error={errors.location?.message}>
+              <Input {...register('location')} />
+            </Field>
+            <Field label="Anzahl Personen" error={errors.headcount?.message}>
+              <Input type="number" min="1" step="1" {...register('headcount')} />
+            </Field>
+          </div>
+        </NotebookSection>
+        <NotebookSection title="Zeitraum">
+          <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
+            <Field label="Startdatum" error={errors.start_date?.message}>
+              <Input
+                type="date"
+                aria-describedby={camp ? 'camp-date-help' : undefined}
+                {...register('start_date')}
+              />
+            </Field>
+            <Field label="Enddatum" error={errors.end_date?.message}>
+              <Input
+                type="date"
+                aria-describedby={camp ? 'camp-date-help' : undefined}
+                {...register('end_date')}
+              />
+            </Field>
+          </div>
+          {camp && (
+            <p id="camp-date-help" className="text-sm text-stone-600">
+              Ein neues Startdatum verschiebt auch die geplanten Mahlzeiten.
+            </p>
+          )}
+        </NotebookSection>
+        <NotebookActions>
+          <Button type="submit" disabled={isSaving}>
+            {isSaving ? 'Wird gespeichert …' : camp ? 'Änderungen speichern' : 'Lager erstellen'}
+          </Button>
+        </NotebookActions>
       </form>
-    </div>
+    </NotebookDocument>
   )
 }
