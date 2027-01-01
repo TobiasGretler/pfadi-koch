@@ -244,7 +244,9 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({
   await expect
     .poll(async () => (await signIn.boundingBox())?.height ?? 0)
     .toBeGreaterThanOrEqual(44)
-  const heading = page.getByRole('heading', { name: 'Willkommen zurück' })
+  await expect(signIn).toBeInViewport()
+  await expect(page.getByRole('link', { name: 'Konto erstellen' })).toBeInViewport()
+  const heading = page.getByRole('heading', { name: 'Lagerküche planen', level: 1 })
   await page.evaluate(() => document.fonts.ready)
   const computed = await heading.evaluate((element) => {
     const ratio = (node: Element) => {
@@ -253,7 +255,7 @@ test('Bestätigung, Anmeldung, Lager, Menüplan und Einkauf', async ({
     }
     return {
       heading: ratio(element),
-      body: ratio(element.parentElement!.querySelector('label')!),
+      body: ratio(element.closest('main')!.querySelector('form label')!),
       font: getComputedStyle(element).fontFamily,
       tracking: parseFloat(getComputedStyle(element).letterSpacing),
     }

@@ -1,7 +1,15 @@
 import { z } from 'zod'
+
+export const minimumPasswordLength = 8
+
 export const loginSchema = z.object({
   email: z.string().trim().email('Bitte eine gültige E-Mail-Adresse eingeben.'),
-  password: z.string().min(8, 'Das Passwort muss mindestens 8 Zeichen enthalten.'),
+  password: z
+    .string()
+    .min(
+      minimumPasswordLength,
+      `Das Passwort muss mindestens ${minimumPasswordLength} Zeichen enthalten.`,
+    ),
 })
 export const registerSchema = loginSchema
   .extend({ confirm: z.string() })

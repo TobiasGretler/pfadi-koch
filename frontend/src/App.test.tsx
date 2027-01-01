@@ -62,6 +62,20 @@ afterEach(() => {
 })
 
 describe('Anmeldung und Registrierung', () => {
+  it('explains what Pfadi Koch does before visitors choose how to continue', async () => {
+    const user = open('/')
+    await screen.findByRole('heading', { name: 'Lagerküche planen', level: 1 })
+    expect(screen.getByText(/Menüplan.*automatisch.*Einkaufsliste/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Anmelden' })).toBeTruthy()
+
+    await user.click(screen.getByRole('link', { name: 'Konto erstellen' }))
+    await screen.findByRole('heading', { name: 'Konto erstellen', level: 1 })
+    expect(screen.getByLabelText('Passwort').getAttribute('aria-describedby')).toBe(
+      screen.getByText('Mindestens 8 Zeichen.').id,
+    )
+    expect(screen.getByText(/Bestätige deine E-Mail-Adresse, bevor du dich anmeldest/)).toBeTruthy()
+  })
+
   it('redirects private visits, signs in, then signs out and protects the previous page', async () => {
     const user = open('/recipes')
     await user.type(await screen.findByLabelText('E-Mail'), owner.user.email)
@@ -103,13 +117,16 @@ describe('Anmeldung und Registrierung', () => {
     await screen.findByText(/gültige E-Mail-Adresse/)
     await user.click(screen.getByRole('link', { name: 'Anmelden' }))
     expect(screen.queryByText(/gültige E-Mail-Adresse/)).toBeNull()
-    await user.click(screen.getByRole('link', { name: 'Registrieren' }))
+    await user.click(screen.getByRole('link', { name: 'Konto erstellen' }))
     await user.type(screen.getByLabelText('E-Mail'), owner.user.email)
     await user.type(screen.getByLabelText('Passwort'), 'mein-passwort')
     await user.type(screen.getByLabelText('Passwort bestätigen'), 'mein-passwort')
     auth.signUp.mockResolvedValue({ data: { session: null }, error: null })
     await user.click(screen.getByRole('button', { name: 'Registrieren' }))
-    await screen.findByText(/Bestätigungslink/)
+    const confirmation = await screen.findByRole('heading', { name: 'Prüfe dein E-Mail-Postfach' })
+    expect(document.activeElement).toBe(confirmation)
+    expect(screen.getByText(/Bestätigungslink/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Registrieren' })).toBeNull()
     expect(auth.signUp).toHaveBeenCalledWith({
       email: owner.user.email,
       password: 'mein-passwort',
